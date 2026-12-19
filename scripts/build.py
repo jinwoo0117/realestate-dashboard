@@ -268,6 +268,10 @@ def main():
                                 "regions": regions_out, "heat": heat_out,
                                 "volMonths": [sorted(full), sorted(full_ago)]})
     build_apply(store, out, regions_out, today)
+    if (store / "news.json").exists():
+        news = json.loads((store / "news.json").read_text(encoding="utf-8"))
+        news.pop("log", None)
+        dump(out / "news.json", news)
     print(f"집계 완료: 최근 거래 {len(latest_rows)}건, 단지 {len(complexes)}개, 순위 {len(ranking)}줄, "
           f"보관 {len(months)}개월")
 

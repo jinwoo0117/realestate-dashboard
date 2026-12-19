@@ -3,6 +3,7 @@ name: 실거래가 수집
 on:
   schedule:
     - cron: "30 21 * * *"   # 매일 오전 6시 30분(KST). 8시 브리핑 전에 끝나요.
+    - cron: "0 9 * * *"     # 매일 오후 6시(KST): 뉴스·청약만 새로 받아요(실거래 수집은 아침에만).
   workflow_dispatch:         # Actions 탭에서 손으로도 실행 가능
     inputs:
       deploy_only:
@@ -39,7 +40,7 @@ jobs:
             || mkdir -p store
 
       - name: 실거래가 수집 (최근 3개월 + 빠진 과거 달 채우기)
-        if: ${{ github.event.inputs.deploy_only != 'true' }}
+        if: ${{ github.event.inputs.deploy_only != 'true' && github.event.schedule != '0 9 * * *' }}
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
         run: python scripts/collect.py --store store
@@ -51,8 +52,15 @@ jobs:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
         run: python scripts/apply.py --store store
 
+      # 뉴스·정책은 가벼워서 화면만 다시 배포할 때도 새로 받아요.
+      - name: 뉴스·정책·금리 수집
+        continue-on-error: true
+        env:
+          ECOS_KEY: ${{ secrets.ECOS_KEY }}
+        run: python scripts/news.py --store store
+
       - name: 보관 자료 저장
-        if: ${{ always() && github.event.inputs.deploy_only != 'true' }}
+        if: ${{ always() }}
         run: |
           cd store
           [ -d archive ] || exit 0

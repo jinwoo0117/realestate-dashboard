@@ -1,0 +1,216 @@
+"""3단계: 뉴스·정책 브리핑 수집.
+
+- 정부 발표: 정책브리핑(korea.kr) 부처별 보도자료 RSS (국토교통부·금융위원회·기획재정부)
+- 언론 기사: Google 뉴스 RSS 검색 (제목·언론사·링크만 보관, 본문은 가져오지 않음)
+- 금리 지표: 한국은행 ECOS Open API (기준금리, 주택담보대출 금리)
+
+결과는 store/news.json 하나에 모아 두고, 최근 30일치만 유지해요.
+"""
+import argparse
+import html
+import json
+import os
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+
+KST = timezone(timedelta(hours=9))
+UA = {"User-Agent": "Mozilla/5.0 (realestate-dashboard; GitHub Actions)"}
+KEEP_DAYS = 30
+
+# 정부 보도자료 RSS. 국토부 것은 모두, 금융위·기재부 것은 부동산·대출 관련만 남겨요.
+GOV_FEEDS = [
+    ("국토교통부", ["https://www.korea.kr/rss/dept_molit.xml"], False),
+    ("금융위원회", ["https://www.korea.kr/rss/dept_fsc.xml"], True),
+    ("기획재정부", ["https://www.korea.kr/rss/dept_moef.xml"], True),
+]
+NEWS_QUERIES = ["수도권 아파트", "부동산 대책", "주택담보대출", "아파트 청약", "전세 시장", "재건축 재개발"]
+
+RELEVANT = re.compile(r"주택|부동산|아파트|대출|가계부채|DSR|LTV|전세|월세|임대|청약|분양|공급|재건축|재개발|정비사업|"
+                      r"신도시|택지|공공주택|주거|집값|보유세|종부세|양도세|취득세|PF")
+CATEGORIES = [  # 위에서부터 먼저 맞는 것 하나
+    ("loan", "대출·금리", r"대출|금리|DSR|LTV|가계부채|주담대|스트레스|은행"),
+    ("supply", "청약·공급", r"청약|분양|공급|신도시|택지|공공주택|입주|착공|인허가"),
+    ("rent", "전세·임대", r"전세|월세|임대|임차|보증금|깡통"),
+    ("rebuild", "재건축·정비", r"재건축|재개발|정비사업|리모델링|정비구역"),
+    ("tax", "세금", r"세금|보유세|종부세|양도세|취득세|공시가|과세"),
+]
+
+# ECOS: (이름, 통계표, 주기, 항목코드)
+ECOS_SERIES = [
+    ("base", "한국은행 기준금리", "722Y001", "M", "0101000"),
+    ("mortgage", "주택담보대출 금리(예금은행, 신규취급)", "121Y006", "M", "BECBLA0302"),
+]
+
+
+def get(url, tries=3):
+    for i in range(tries):
+        try:
+            req = urllib.request.Request(url, headers=UA)
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return r.read()
+        except Exception as e:  # noqa: BLE001 - 어떤 오류든 다시 시도
+            err = e
+            time.sleep(2 * (i + 1))
+    raise err
+
+
+def category(title):
+    for key, _, pat in CATEGORIES:
+        if re.search(pat, title):
+            return key
+    return "market"
+
+
+def clean(s):
+    s = html.unescape(re.sub(r"<[^>]+>", "", s or ""))
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def to_kst(s):
+    try:
+        return parsedate_to_datetime(s).astimezone(KST).strftime("%Y-%m-%d %H:%M")
+    except Exception:  # noqa: BLE001
+        try:
+            return datetime.fromisoformat(s.strip()[:19]).strftime("%Y-%m-%d %H:%M")
+        except Exception:  # noqa: BLE001
+            return None
+
+
+def parse_rss(raw):
+    root = ET.fromstring(raw)
+    for it in root.iter("item"):
+        yield {
+            "title": clean(it.findtext("title")),
+            "link": (it.findtext("link") or "").strip(),
+            "date": to_kst(it.findtext("pubDate") or it.findtext("{http://purl.org/dc/elements/1.1/}date") or ""),
+            "source": clean(it.findtext("source")),
+        }
+
+
+def collect_gov(log):
+    out = []
+    for dept, urls, need_filter in GOV_FEEDS:
+        for url in urls:
+            try:
+                items = list(parse_rss(get(url)))
+            except Exception as e:  # noqa: BLE001
+                log.append(f"{dept} 보도자료 실패: {e}")
+                continue
+            kept = [i for i in items if not need_filter or RELEVANT.search(i["title"])]
+            log.append(f"{dept} 보도자료 {len(items)}건 중 {len(kept)}건")
+            for i in kept:
+                out.append({**i, "kind": "gov", "source": dept, "cat": category(i["title"])})
+            break
+    return out
+
+
+def collect_news(log):
+    out = []
+    for q in NEWS_QUERIES:
+        url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
+            {"q": q + " when:7d", "hl": "ko", "gl": "KR", "ceid": "KR:ko"})
+        try:
+            items = list(parse_rss(get(url)))
+        except Exception as e:  # noqa: BLE001
+            log.append(f"뉴스 '{q}' 실패: {e}")
+            continue
+        n = 0
+        for i in items:
+            title = i["title"]
+            src = i["source"]
+            if src and title.endswith(" - " + src):
+                title = title[: -len(src) - 3]
+            if not RELEVANT.search(title):
+                continue
+            out.append({**i, "title": title, "kind": "news", "cat": category(title)})
+            n += 1
+        log.append(f"뉴스 '{q}' {len(items)}건 중 {n}건")
+    return out
+
+
+def collect_ecos(log, key, today):
+    sample = not key
+    key = key or "sample"  # 키가 없으면 ECOS 체험용 키(최대 10줄)로 최근 몇 달만
+    start = (today.replace(day=1) - timedelta(days=(280 if sample else 365 * 5))).strftime("%Y%m")
+    end = today.strftime("%Y%m")
+    out = {}
+    for sid, name, table, cycle, item in ECOS_SERIES:
+        url = f"https://ecos.bok.or.kr/api/StatisticSearch/{key}/json/kr/1/{10 if sample else 100}/{table}/{cycle}/{start}/{end}/{item}"
+        try:
+            data = json.loads(get(url))
+        except Exception as e:  # noqa: BLE001
+            log.append(f"ECOS {name} 실패: {e}")
+            continue
+        rows = (data.get("StatisticSearch") or {}).get("row")
+        if not rows:
+            log.append(f"ECOS {name} 응답 없음: {json.dumps(data, ensure_ascii=False)[:200]}")
+            continue
+        pts = [[r["TIME"], float(r["DATA_VALUE"])] for r in rows if r.get("DATA_VALUE") not in (None, "")]
+        out[sid] = {"name": name, "unit": rows[0].get("UNIT_NAME", "%"), "points": pts}
+        log.append(f"ECOS {name} {len(pts)}개월 (마지막 {pts[-1][0]} {pts[-1][1]})")
+    return out, sample
+
+
+def norm(title):
+    return re.sub(r"[^0-9A-Za-z가-힣]", "", title)[:40]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--store", default="store")
+    args = ap.parse_args()
+    now = datetime.now(KST)
+    path = os.path.join(args.store, "news.json")
+    old = {}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            old = json.load(f)
+
+    log = []
+    fresh = collect_gov(log) + collect_news(log)
+    indicators, sample = collect_ecos(log, os.environ.get("ECOS_KEY", "").strip(), now)
+
+    # 합치기: 같은 제목(앞 40자)은 하나만. 처음 본 시각을 남겨 '새 소식' 표시에 써요.
+    since = (now - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")
+    seen, items = set(), []
+    for it in fresh + old.get("items", []):
+        k = norm(it["title"])
+        if not k or k in seen or not it.get("date") or it["date"] < since:
+            continue
+        seen.add(k)
+        prev = next((o for o in old.get("items", []) if norm(o["title"]) == k), None)
+        it["firstSeen"] = (prev or {}).get("firstSeen") or now.strftime("%Y-%m-%d %H:%M")
+        items.append(it)
+    items.sort(key=lambda i: i["date"], reverse=True)
+    items = [i for i in items if i["kind"] == "gov"] + [i for i in items if i["kind"] == "news"][:300]
+    items.sort(key=lambda i: i["date"], reverse=True)
+
+    # 지표는 이번에 못 받았으면 예전 값을 그대로 둬요.
+    ind = old.get("indicators", {})
+    ind.update(indicators)
+
+    result = {
+        "updatedAt": now.strftime("%Y-%m-%d %H:%M"),
+        "categories": {k: v for k, v, _ in CATEGORIES} | {"market": "시장"},
+        "items": items,
+        "indicators": ind,
+        "ecosSample": sample,
+        "log": log,
+    }
+    os.makedirs(args.store, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(result, f, ensure_ascii=False)
+    print("\n".join(log))
+    print(f"뉴스·정책 {len(items)}건 저장 (정부 {sum(i['kind'] == 'gov' for i in items)}건)")
+    if not items and not ind:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
