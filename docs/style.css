@@ -1,24 +1,27 @@
 :root {
   color-scheme: light;
-  --bg: #f7f7f5; --surface: #ffffff; --text: #191919; --muted: #6f6f6f; --faint: #a3a3a3;
-  --line: #ebebea; --grid: #f0f0ef; --chip: #f1f1ef;
-  --ink: #191919;               /* 선택된 버튼, 강조 */
-  --series-1: #3a3a3a; --series-2: #f47230; --series-3: #00b894;   /* 1번은 차분한 먹색 */
-  --cmp-1: #257de0;             /* 지역 비교 차트 1번 */
-  --band: rgba(25, 25, 25, .08);
-  --up: #dc3c3d; --down: #257de0; --warn: #b45309;
-  /* 지도·히트맵 순차 색 (연한 베이지 → 진한 주황) */
+  /* 집봄 B '따뜻한 종이': 크림 바탕 + 테라코타 포인트 */
+  --bg: #f4efe6; --surface: #fffdf8; --text: #2b2420; --muted: #7a6e64; --faint: #a89d92;
+  --line: #e8dfd2; --grid: #efe8dc; --chip: #efe7da;
+  --ink: #2b2420;               /* 선택된 버튼 */
+  --accent: #b5532f;            /* 테라코타 포인트 */
+  --series-1: #3b302a; --series-2: #b5532f; --series-3: #2e8a57;
+  --cmp-1: #3b6fb5;
+  --band: rgba(181, 83, 47, .10);
+  --up: #c0442a; --down: #3b6fb5; --warn: #a8641a;
+  /* 원형·막대 차트 범주 색 (색약 검사 통과 순서) */
+  --cat-1: #b5532f; --cat-2: #3b6fb5; --cat-3: #d99a3c; --cat-4: #2e8a57; --cat-0: #d8cfc3;
   --seq-0: #f6efe7; --seq-1: #f7dcc4; --seq-2: #f5bf98; --seq-3: #f09b67; --seq-4: #e2733b; --seq-5: #c4521f; --seq-6: #8f3a14;
-  /* 변화율 (하락 파랑 ↔ 회색 ↔ 상승 빨강) */
-  --div-n3: #2f6db8; --div-n2: #7fa9dc; --div-n1: #c5d7ee; --div-0: #ececea; --div-p1: #f3c7c4; --div-p2: #e48580; --div-p3: #c23b3b;
-  --nodata: #f1f1ef;
+  --div-n3: #2f6db8; --div-n2: #7fa9dc; --div-n1: #c5d7ee; --div-0: #ebe4d8; --div-p1: #f3c7c4; --div-p2: #e48580; --div-p3: #c23b3b;
+  --nodata: #efe7da;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --bg: #111111; --surface: #191919; --text: #efefef; --muted: #9c9c9c; --faint: #6b6b6b;
-    --line: #2a2a2a; --grid: #222222; --chip: #242424;
-    --ink: #efefef;
+    --bg: #171411; --surface: #1f1b18; --text: #f1ebe2; --muted: #a89d92; --faint: #6f665e;
+    --line: #322b25; --grid: #29231f; --chip: #2a2420;
+    --ink: #f1ebe2; --accent: #e0794f;
+    --cat-1: #e0794f; --cat-2: #6e9be0; --cat-3: #c99238; --cat-4: #47a872; --cat-0: #3a332d;
     --series-1: #d6d6d6; --series-2: #e76624; --series-3: #00a888; --cmp-1: #338ced;
     --band: rgba(239, 239, 239, .1);
     --up: #eb6263; --down: #338ced; --warn: #fbbf24;
@@ -362,3 +365,32 @@ html, body { overflow-x: hidden; }
 @media (max-width: 860px) { .tr-layout { grid-template-columns: minmax(0, 1fr); } .tr-layout > * { min-width: 0; } }
 @media (max-width: 700px) { .timeline { flex-wrap: wrap; row-gap: 8px; } .timeline .step { min-width: 30%; } }
 .h1-sub { font-size: 13px; font-weight: 500; color: var(--muted); margin-left: 6px; }
+
+/* ---- 집봄 B 디자인 마무리 ---- */
+h1, h2, .card .value, .glance-hero b { font-family: "Nanum Myeongjo", "Noto Serif KR", "AppleMyungjo", "Batang", serif; }
+h1 { font-size: 24px; letter-spacing: -0.02em; }
+h2 { font-size: 17px; }
+.card, .panel { border-radius: 8px; border: 1px solid var(--line); box-shadow: none; }
+.strip { background: #2b2420; color: #f4efe6; }
+.strip .up { color: #f2a07f; } .strip .down { color: #a9c4d6; }
+.mainnav a.on { color: var(--accent); border-color: var(--accent); }
+.subnav a { border-radius: 6px; }
+@media (prefers-color-scheme: dark) { .strip { background: #0f0d0b; } }
+/* 원형 차트 */
+.donuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px; }
+.donut { display: flex; gap: 14px; align-items: center; }
+.donut svg { flex: none; }
+.donut .d-title { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.donut ul { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.donut li { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+.donut li i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.donut li b { margin-left: auto; padding-left: 10px; font-variant-numeric: tabular-nums; }
+.donut .center-v { font-size: 18px; font-weight: 700; fill: var(--text); font-family: "Noto Serif KR", serif; }
+.donut .center-l { font-size: 11px; fill: var(--muted); }
+.glance-hero { display: flex; gap: 18px; align-items: center; margin-bottom: 16px; }
+.glance-hero svg { flex: none; }
+.glance-hero p { margin: 4px 0 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+.glance-hero b { font-size: 19px; }
+.card-ic { float: right; width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: var(--chip); color: var(--accent); }
+.card-ic svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+@media (max-width: 700px) { .donut svg { width: 104px; height: 104px; } .donuts { gap: 14px; } }

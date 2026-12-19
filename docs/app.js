@@ -187,11 +187,12 @@ async function renderHome(app) {
     <section id="watchSummary"></section>
     <div id="newsBrief"></div>
     <section class="cards">
-      ${card("오늘 새로 올라온 거래", tracking ? s.newToday.toLocaleString() : "-", tracking ? "어제 이후 새로 신고된 건" : "첫 수집이라 내일부터 집계돼요")}
-      ${card("오늘 신고가", s.newHighToday.toLocaleString(), "같은 단지·면적 최고가 경신")}
-      ${card("최근 7일 거래", s.last7days.toLocaleString(), "계약일 기준, 늦게 더 늘어나요")}
-      <div class="card link" id="cancelCard" title="해제된 거래 목록 보기"><div class="label">최근 7일 해제</div><div class="value">${s.cancelled.toLocaleString()}</div><div class="hint">계약 취소로 신고된 건 · 눌러서 목록 보기</div></div>
+      ${card("오늘 새로 올라온 거래", tracking ? s.newToday.toLocaleString() : "-", tracking ? "어제 이후 새로 신고된 건" : "첫 수집이라 내일부터 집계돼요", "new")}
+      ${card("오늘 신고가", s.newHighToday.toLocaleString(), "같은 단지·면적 최고가 경신", "high")}
+      ${card("최근 7일 거래", s.last7days.toLocaleString(), "계약일 기준, 늦게 더 늘어나요", "week")}
+      <div class="card link" id="cancelCard" title="해제된 거래 목록 보기">${cardIc("cancel")}<div class="label">최근 7일 해제</div><div class="value">${s.cancelled.toLocaleString()}</div><div class="hint">계약 취소로 신고된 건 · 눌러서 목록 보기</div></div>
     </section>
+    <section class="panel" id="glance"></section>
     <section class="panel" id="idxPanel"></section>
     <section class="panel">
       <h2>지역별 거래량 (최근 30일, 계약일 기준)</h2>
@@ -223,6 +224,7 @@ async function renderHome(app) {
   renderWatchSummary($("#watchSummary"));
   renderNewsBrief($("#newsBrief"));
   renderIndexPanel($("#idxPanel"));
+  renderGlance($("#glance"));
   $("#cancelCard").onclick = () => {
     homeState.view = "cancel"; homeState.shown = 100;
     $("#viewTabs").querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x.dataset.v === "cancel"));
@@ -230,8 +232,12 @@ async function renderHome(app) {
   };
 }
 
-function card(label, value, hint) {
-  return `<div class="card"><div class="label">${label}</div><div class="value">${value}</div>${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
+const CARD_IC = {
+  new: "M12 5v14M5 12h14", high: "M4 17l6-6 4 4 6-8M14 7h6v6", week: "M4 6h16v14H4zM4 10h16M9 3v4M15 3v4", cancel: "M6 6l12 12M18 6L6 18",
+};
+const cardIc = (k) => `<span class="card-ic"><svg viewBox="0 0 24 24"><path d="${CARD_IC[k]}"/></svg></span>`;
+function card(label, value, hint, ic) {
+  return `<div class="card">${ic ? cardIc(ic) : ""}<div class="label">${label}</div><div class="value">${value}</div>${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
 }
 
 function renderBars() {
@@ -1588,6 +1594,7 @@ async function renderExplore(app, sggArg) {
       <div class="chips2" id="xD" style="margin-top:10px"><span class="note">동 불러오는 중…</span></div>
     </section>
     <section class="cards" id="xCards"></section>
+    <section class="panel"><h2>이 지역 거래 구성 <span class="note">최근 3개월 · 실거래 건수로 센 비율</span></h2><div id="xMix"></div></section>
     <div class="grid2">
       <section class="panel"><h2>신고가 TOP <span class="note">최근 3개월 · 직전 최고 대비 오른 폭</span></h2><div class="tbl-wrap"><table id="xHi"></table></div></section>
       <section class="panel"><h2>지역 수급</h2><div id="xSup"></div></section>
@@ -1625,6 +1632,7 @@ async function renderExplore(app, sggArg) {
       card("가격 변화", w?.[0] != null ? pctHtml(w[0]) : "-", w ? `같은 단지·면적 ${w[1]}쌍 비교 · 30일` : st.dong ? "동 단위는 표본이 적어 시군구에서만 보여줘요" : "비교쌍이 부족해요") +
       card("신고가 (30일)", t30.filter(isHigh).length + "건", `직전 최고 대비 하락 ${t30.filter(isDrop).length}건`) +
       card("전세가율", jrs.length >= 3 ? jrs[Math.floor(jrs.length / 2)].toFixed(1) + "%" : "-", jrs.length >= 3 ? `단지 ${jrs.length}곳 중위값 · 통계값` : "전세 자료를 모으는 중이에요");
+    $("#xMix").innerHTML = mixDonuts(T.filter(t => t.date >= d90), "최근 3개월");
     const hi = T.filter(t => t.date >= d90 && isHigh(t) && t.prevTop).sort((a, b) => (b.price / b.prevTop) - (a.price / a.prevTop)).slice(0, 10);
     $("#xHi").innerHTML = hi.length ? `<tr><th>단지</th><th class="num">거래가</th><th class="num">직전 최고 대비</th><th class="num">계약일</th></tr>` + hi.map(t =>
       `<tr><td>${cLink(t.sgg, t.cid, t.apt)}<div class="note">${esc(t.dong)} · ${t.area}㎡</div></td><td class="num"><b>${won(t.price)}</b></td><td class="num"><span class="up">+${won(t.price - t.prevTop)}</span> <span class="note">(${((t.price / t.prevTop - 1) * 100).toFixed(1)}%)</span></td><td class="num">${t.date.slice(2).replace(/-/g, ".")}</td></tr>`).join("")
@@ -1669,6 +1677,7 @@ function renderSupply(el, S, sgg, name, nNotice, L) {
   el.innerHTML =
     `<div class="seg" id="supT" style="margin-bottom:8px"><button class="on" data-v="u">미분양</button><button data-v="b">외지인 매입</button><button data-v="c">아파트 준공 (${sidoNm})</button></div>
      <div id="supC"></div>` +
+    (bt ? `<div style="margin:12px 0 4px">${donut("누가 샀나 (최근 3달 아파트 매매)", [{ label: "같은 시군구 사람", value: sum3(b, 1), color: CAT[4] }, { label: "같은 시도 다른 시군구", value: sum3(b, 2), color: CAT[2] }, { label: "서울 사람", value: sum3(b, 3), color: CAT[0] }, { label: "그 밖의 지역", value: sum3(b, 4), color: CAT[1] }], pct(bOut, bt), "외지인")}</div>` : "") +
     kv("미분양", uLast != null ? uLast.toLocaleString() + "호" : "-", `${ym(U?.months?.[ui])} 기준${u3 != null ? ` · 3달 전 ${u3.toLocaleString()}호` : ""}${u12 != null ? ` · 1년 전 ${u12.toLocaleString()}호` : ""}${cityNote ? " · " + cityNote : ""}`) +
     kv("외지인 매입 비율", bt ? pct(bOut, bt) : "-", bt ? `최근 3달 아파트 매매 ${bt.toLocaleString()}건 중 다른 시군구 사람이 산 비율${bpt ? ` · 1년 전 ${pct(bpOut, bpt)}` : ""}${sido !== "11" ? ` · 서울 사람 ${pct(bSeoul, bt)}` : ""}` : "통계 없음") +
     kv(`${sidoNm} 아파트 준공 (최근 12달)`, c12 != null ? c12.toLocaleString() + "호" : "-", c12 != null ? `준공 = 입주가 시작되는 물량에 가까워요${cPrev12 ? ` · 그 전 12달 ${cPrev12.toLocaleString()}호` : ""} · 시도 단위 통계` : "") +
@@ -1894,6 +1903,59 @@ function showInstall() {
   $("#instNo").onclick = () => { localStorage.setItem("installHidden", "1"); el.remove(); };
 }
 setTimeout(showInstall, 1500);
+
+// ------------------------------------------------------------------ 원형 차트 (도넛)
+// parts: [{ label, value, color }] — 범례에 이름과 비율을 같이 적어서 색만으로 구분하지 않게 함
+function donut(title, parts, center, centerLabel, size = 132) {
+  const total = parts.reduce((s, p) => s + p.value, 0);
+  const r = size / 2, ir = r * 0.62, gap = parts.filter(p => p.value > 0).length > 1 ? 0.012 : 0;
+  let a0 = -Math.PI / 2, segs = "";
+  const arc = (a1, a2) => {
+    const large = a2 - a1 > Math.PI ? 1 : 0, p = (rr, a) => [r + rr * Math.cos(a), r + rr * Math.sin(a)];
+    const [x1, y1] = p(r, a1), [x2, y2] = p(r, a2), [x3, y3] = p(ir, a2), [x4, y4] = p(ir, a1);
+    return `M${x1.toFixed(2)},${y1.toFixed(2)}A${r},${r} 0 ${large} 1 ${x2.toFixed(2)},${y2.toFixed(2)}L${x3.toFixed(2)},${y3.toFixed(2)}A${ir},${ir} 0 ${large} 0 ${x4.toFixed(2)},${y4.toFixed(2)}Z`;
+  };
+  if (!total) segs = `<circle cx="${r}" cy="${r}" r="${(r + ir) / 2}" fill="none" stroke="var(--cat-0)" stroke-width="${r - ir}"/>`;
+  else for (const p of parts) {
+    if (!p.value) continue;
+    const da = p.value / total * Math.PI * 2;
+    if (da >= Math.PI * 2 - 1e-6) segs += `<circle cx="${r}" cy="${r}" r="${(r + ir) / 2}" fill="none" stroke="${p.color}" stroke-width="${r - ir}"><title>${esc(p.label)} ${p.value.toLocaleString()}</title></circle>`;
+    else segs += `<path d="${arc(a0 + gap, a0 + da - gap)}" fill="${p.color}"><title>${esc(p.label)} ${p.value.toLocaleString()} (${(p.value / total * 100).toFixed(1)}%)</title></path>`;
+    a0 += da;
+  }
+  return `<div class="donut"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${esc(title)}">${segs}
+      <text x="${r}" y="${r + 2}" text-anchor="middle" class="center-v">${center}</text><text x="${r}" y="${r + 18}" text-anchor="middle" class="center-l">${centerLabel}</text></svg>
+    <div><div class="d-title">${title}</div><ul>${parts.map(p => `<li><i style="background:${p.color}"></i>${esc(p.label)}<b>${total ? Math.round(p.value / total * 100) : 0}%</b></li>`).join("")}</ul></div></div>`;
+}
+const CAT = ["var(--cat-1)", "var(--cat-2)", "var(--cat-3)", "var(--cat-4)", "var(--cat-0)"];
+function mixDonuts(T, basis) {
+  const n = T.length;
+  const hi = T.filter(isHigh).length, dn = T.filter(isDrop).length, first = T.filter(t => !t.prevTop).length;
+  const band = (lo, hi2) => T.filter(t => t.area > lo && t.area <= hi2).length;
+  const price = (lo, hi2) => T.filter(t => t.price > lo && t.price <= hi2).length;
+  return `<div class="donuts">
+    ${donut(`직전 최고가와 비교 (${basis})`, [{ label: "신고가", value: hi, color: CAT[0] }, { label: "직전 최고보다 낮음", value: dn, color: CAT[1] }, { label: "첫 거래·같은 값", value: Math.max(0, n - hi - dn), color: CAT[4] }], n.toLocaleString(), "거래")}
+    ${donut("면적대", [{ label: "60㎡ 이하", value: band(0, 60), color: CAT[0] }, { label: "60~85㎡", value: band(60, 85), color: CAT[1] }, { label: "85~135㎡", value: band(85, 135), color: CAT[2] }, { label: "135㎡ 초과", value: band(135, 9999), color: CAT[3] }], "", "")}
+    ${donut("가격대", [{ label: "6억 이하", value: price(0, 60000), color: CAT[0] }, { label: "6~10억", value: price(60000, 100000), color: CAT[1] }, { label: "10~15억", value: price(100000, 150000), color: CAT[2] }, { label: "15억 초과", value: price(150000, 1e9), color: CAT[3] }], "", "")}
+  </div>`;
+}
+const HOUSE_ART = `<svg width="92" height="76" viewBox="0 0 92 76" aria-hidden="true">
+  <circle cx="72" cy="16" r="10" fill="var(--cat-3)" opacity=".85"/>
+  <path d="M6 70h80" stroke="var(--line)" stroke-width="2"/>
+  <path d="M14 40 L40 18 L66 40" fill="var(--cat-1)"/>
+  <rect x="20" y="38" width="40" height="32" fill="var(--surface)" stroke="var(--text)" stroke-width="1.6"/>
+  <rect x="35" y="50" width="10" height="20" fill="var(--text)"/>
+  <rect x="25" y="45" width="7" height="7" fill="var(--cat-3)" opacity=".7"/><rect x="48" y="45" width="7" height="7" fill="var(--cat-3)" opacity=".7"/>
+  <path d="M70 70v-14M70 58c-6-2-8-8-6-12 4 1 7 5 6 12zM70 62c5-1 8-6 7-10-4 0-7 4-7 10z" fill="var(--cat-4)" stroke="var(--cat-4)" stroke-width="1.2"/>
+</svg>`;
+function renderGlance(el) {
+  const today = new Date(LATEST.today + "T00:00:00"), d30 = ymd(new Date(today - 29 * 864e5));
+  const T = TRADES.filter(t => !t.cancel && t.date >= d30);
+  const hi = T.filter(isHigh).length;
+  el.innerHTML = `<div class="glance-hero">${HOUSE_ART}<div><b>수도권 아파트, 최근 30일</b>
+      <p>계약 ${T.length.toLocaleString()}건 중 <b style="font-size:inherit;color:var(--accent)">${T.length ? Math.round(hi / T.length * 100) : 0}%</b>가 같은 단지·면적의 최고가를 새로 썼어요. 실제 거래를 모아 센 비율이에요(통계값).</p></div></div>
+    ${mixDonuts(T, "최근 30일")}`;
+}
 
 async function route() {
   hideTip();
