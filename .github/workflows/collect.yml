@@ -53,6 +53,14 @@ jobs:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
         run: python scripts/apply.py --store store
 
+      - name: 전월세 실거래 수집 (전세가율용, 빠진 달은 한 번에 12개월씩)
+        if: ${{ github.event.inputs.deploy_only != 'true' }}
+        continue-on-error: true
+        timeout-minutes: 90
+        env:
+          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+        run: python scripts/rent.py --store store
+
       # 뉴스·정책은 가벼워서 화면만 다시 배포할 때도 새로 받아요.
       - name: 뉴스·정책·금리 수집
         continue-on-error: true
