@@ -1,0 +1,13 @@
+name: 지수 점검 (일회성)
+on: workflow_dispatch
+permissions: { contents: read }
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python scripts/idx_probe.py
+        env: { KOSIS_KEY: "${{ secrets.KOSIS_KEY }}" }
