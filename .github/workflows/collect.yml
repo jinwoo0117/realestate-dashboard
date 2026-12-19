@@ -15,6 +15,7 @@ permissions:
   contents: write
   pages: write
   id-token: write
+  issues: write
 
 concurrency:
   group: collect
@@ -59,6 +60,19 @@ jobs:
           ECOS_KEY: ${{ secrets.ECOS_KEY }}
         run: python scripts/news.py --store store
 
+      - name: 화면용 집계 만들기
+        run: |
+          mkdir -p site
+          cp -r docs/. site/
+          rm -rf site/data
+          python scripts/build.py --store store --out site/data
+
+      - name: 관심 단지·지역 알림 (GitHub 이슈 댓글)
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/alerts.py --site site/data --store store
+
       - name: 보관 자료 저장
         if: ${{ always() }}
         run: |
@@ -71,13 +85,6 @@ jobs:
           git add -A
           git commit -q -m "실거래 원자료 $(TZ=Asia/Seoul date +%F)"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" data
-
-      - name: 화면용 집계 만들기
-        run: |
-          mkdir -p site
-          cp -r docs/. site/
-          rm -rf site/data
-          python scripts/build.py --store store --out site/data
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

@@ -312,7 +312,19 @@ async function renderWatch(app) {
         <div id="wComplexes" style="margin-top:10px"></div>
       </section>
     </div>
-    <p class="note">고른 지역과 단지는 홈 맨 위와 지역 시세 차트에 먼저 나와요. 목록 어디서든 ☆를 눌러도 추가돼요.</p>`;
+    <p class="note">고른 지역과 단지는 홈 맨 위와 지역 시세 차트에 먼저 나와요. 목록 어디서든 ☆를 눌러도 추가돼요.</p>
+    <section class="panel">
+      <h2>알림 받기</h2>
+      <p style="margin:0 0 10px;font-size:14px;line-height:1.6">관심 단지에 <b>새 거래·신고가</b>가 올라오거나 관심 지역에 <b>새 청약 공고</b>가 나오면 하루 두 번(오전 6시 30분, 오후 6시) 확인해서 알려줘요.
+      알림은 GitHub 이슈 댓글로 오고, GitHub 앱이나 메일로 받을 수 있어요.</p>
+      <ol class="steps">
+        <li>위에서 관심 지역·단지를 고르세요.</li>
+        <li>아래 버튼을 누르면 GitHub에 "관심 알림 설정" 이슈 작성 화면이 열려요. 내용은 이미 채워져 있으니 <b>Submit new issue</b>만 누르면 돼요.</li>
+        <li>목록을 바꾸면 버튼을 다시 눌러 새 이슈를 만들고, 예전 이슈는 닫아 주세요. 가장 최근에 만든 열린 이슈를 따라가요.</li>
+      </ol>
+      <div class="row"><a class="btn" id="alertBtn" target="_blank" rel="noopener">GitHub에서 알림 설정 만들기</a><span class="note" id="alertNote"></span></div>
+      <p class="note">휴대폰 알림을 받으려면 GitHub 앱에 로그인하고 알림을 켜 두세요. 저장소 주인이 만든 이슈만 읽어요.</p>
+    </section>`;
   const [reg, idx, rank] = await Promise.all([load("regions.json"), load("complexes.json"), load("ranking.json")]);
   const R = rowsToObjs(rank.columns, rank.rows);
   const opts = ["수도권", "서울", "경기", "인천"].map(k => `<option value="${k}">${k} 전체</option>`).join("") +
@@ -320,6 +332,10 @@ async function renderWatch(app) {
   $("#addRegion").innerHTML += opts;
   const draw = () => {
     const w = Watch.get();
+    const cfg = { regions: w.regions, complexes: w.complexes.map(c => ({ cid: c.cid, sgg: c.sgg, apt: c.apt })), apply: true };
+    const body = "대시보드에서 만든 관심 알림 설정이에요. 이 이슈에 알림이 댓글로 달려요.\n\n```json\n" + JSON.stringify(cfg, null, 1) + "\n```\n";
+    $("#alertBtn").href = "https://github.com/jinwoo0117/realestate-dashboard/issues/new?" + new URLSearchParams({ title: "관심 알림 설정", body });
+    $("#alertNote").textContent = `지역 ${w.regions.length}곳 · 단지 ${w.complexes.length}곳`;
     $("#wRegions").innerHTML = w.regions.length ? w.regions.map(c => regionLine(reg, c)).join("") : `<div class="note">아직 없어요</div>`;
     $("#wComplexes").innerHTML = w.complexes.length ? w.complexes.map(c => complexLine(c, R)).join("") : `<div class="note">아직 없어요</div>`;
   };
@@ -839,7 +855,7 @@ async function renderComplex(app, sgg, cid) {
   app.innerHTML = `
     <div class="row"><button class="btn" onclick="history.back()">← 뒤로</button></div>
     <section class="panel">
-      <div class="row" style="margin-bottom:4px"><h2 style="margin:0">${esc(c.apt)}</h2>${starC(meta)}</div>
+      <div class="row" style="margin-bottom:4px"><h2 style="margin:0">${esc(c.apt)}</h2>${starC(meta)}<span class="spacer"></span><a class="btn" id="toMoney" href="#/money/${esc(sgg)}">이 가격으로 자금 계산</a></div>
       <div class="note">${esc(regionName(sgg))} ${esc(c.dong)} ${esc(c.jibun)}${c.built ? ` · ${c.built}년 준공` : ""} · <span class="link" data-go="#/regions/${esc(sgg)}">${esc(regionName(sgg))} 시세 보기</span></div>
     </section>
     <div class="row"><div class="seg" id="areaTabs" style="flex-wrap:wrap">${areas.map(([a, v]) => `<button class="tab${a === sel ? " on" : ""}" data-v="${a}">${a}㎡ (${pyeong(+a)}평) · ${v.n}건</button>`).join("")}</div></div>
@@ -851,6 +867,7 @@ async function renderComplex(app, sgg, cid) {
     const a = c.areas[sel];
     if (a) {
       const lastP = a.last[0], peak = a.peak[0];
+      $("#toMoney").href = `#/money/${sgg}/${lastP}`;
       $("#cCards").innerHTML = card("최고가", won(peak), a.peak[1]) + card("마지막 거래", won(lastP), `${a.last[1]} · ${a.last[2] ?? "-"}층`) +
         card("최고가 대비", pctHtml((lastP / peak - 1) * 100) || "-", "마지막 거래 기준") + card("보관 기간 거래", a.n.toLocaleString() + "건", `최근 ${LATEST.historyMonths}개월`);
       const first = a.series[0][0], months = [];
@@ -996,6 +1013,163 @@ async function renderNewsBrief(el) { // 홈 화면 위쪽에 정책 발표 몇 �
     ${gov.map(it => newsItem(it, N, now)).join("")}</section>`;
 }
 
+// ------------------------------------------------------------------ 화면: 자금·대출 계산기
+// 규칙은 2026-12-19 기준으로 정리했어요. 바뀌면 이 블록만 고치면 돼요.
+const RULES_AS_OF = "2026-12-19";
+const REG_GG = new Set(["41290", "41210", "41131", "41133", "41135", "41111", "41115", "41117", "41173", "41465", "41430", "41450", // 10·15 대책 12곳
+  "41463", "41597", "41310"]); // 2026-07-01 추가: 용인 기흥, 화성 동탄, 구리
+const REGULATED = { has: (c) => String(c).startsWith("11") || REG_GG.has(String(c)) }; // 서울 전역 + 경기 15곳
+const HOLD = { none: "무주택", first: "무주택 · 생애최초", one: "1주택 (기존 집 처분 조건)", multi: "2주택 이상" };
+
+function loanRules(price, sgg, hold, income, regulatedOverride) {
+  const reg = regulatedOverride ?? REGULATED.has(sgg);
+  const capital = true; // 이 대시보드는 수도권만 다뤄요
+  let ltv, why;
+  if (hold === "multi") { ltv = 0; why = "수도권·규제지역에서 2주택 이상이 집을 더 사는 주담대는 막혀 있어요"; }
+  else if (hold === "first") { ltv = 70; why = "생애최초는 지역과 관계없이 LTV 70%"; }
+  else if (reg && income <= 9000 && price <= 80000 && hold === "none") { ltv = 60; why = "규제지역 서민·실수요자(부부합산 9천만원 이하, 8억 이하 주택)는 60%"; }
+  else if (reg) { ltv = 40; why = "규제지역 LTV 40%"; }
+  else { ltv = 70; why = "비규제 지역 LTV 70%"; }
+  let cap = Infinity, capWhy = "";
+  if (capital) { cap = 60000; capWhy = "수도권·규제지역 주담대는 최대 6억"; }
+  if (reg && price > 250000) { cap = 20000; capWhy = "규제지역 25억 초과 주택은 최대 2억"; }
+  else if (reg && price > 150000) { cap = 40000; capWhy = "규제지역 15억 초과 주택은 최대 4억"; }
+  return { reg, ltv, why, cap, capWhy };
+}
+const payment = (loan, ratePct, years) => { // 원리금균등 월 상환액 (만원)
+  const r = ratePct / 100 / 12, n = years * 12;
+  return r === 0 ? loan / n : loan * r / (1 - Math.pow(1 + r, -n));
+};
+const loanFromPayment = (pay, ratePct, years) => { const r = ratePct / 100 / 12, n = years * 12; return r === 0 ? pay * n : pay * (1 - Math.pow(1 + r, -n)) / r; };
+
+function acqTax(price, big, first) { // 1주택 취득 기준 (만원)
+  const eok = price / 10000;
+  let rate = eok <= 6 ? 1 : eok <= 9 ? eok * 2 / 3 - 3 : 3;
+  rate = Math.round(rate * 100) / 100;
+  const tax = price * rate / 100, edu = tax * 0.1, rural = big ? price * 0.002 : 0;
+  const relief = first && price <= 120000 ? Math.min(200, tax) : 0;
+  return { rate, tax, edu, rural, relief, total: tax + edu + rural - relief };
+}
+function brokerFee(price) { // 매매 중개보수 상한 (만원, 부가세 별도)
+  if (price < 5000) return Math.min(price * 0.006, 25);
+  if (price < 20000) return Math.min(price * 0.005, 80);
+  if (price < 90000) return price * 0.004;
+  if (price < 120000) return price * 0.005;
+  if (price < 150000) return price * 0.006;
+  return price * 0.007;
+}
+
+function moneyCalc(p) {
+  const L = loanRules(p.price, p.sgg, p.hold, p.income);
+  const byLtv = p.price * L.ltv / 100;
+  const dsrRate = p.rate + p.stress;
+  const room = Math.max(0, p.income * p.dsr / 100 - p.debt) / 12; // 월 원리금 여유
+  const byDsr = loanFromPayment(room, dsrRate, p.years);
+  const loan = Math.max(0, Math.floor(Math.min(byLtv, L.cap, byDsr, p.want ?? Infinity)));
+  const bind = loan === 0 ? "ltv" : [["ltv", byLtv], ["cap", L.cap], ["dsr", byDsr]].sort((a, b) => a[1] - b[1])[0][0];
+  const tax = acqTax(p.price, p.big, p.hold === "first");
+  const fee = brokerFee(p.price) * 1.1;
+  const cost = tax.total + fee + p.etc;
+  const need = p.price - loan + cost;
+  return { L, byLtv, byDsr, loan, bind, tax, fee, cost, need, short: need - p.cash, monthly: payment(loan, p.rate, p.years) };
+}
+function maxPrice(p) { // 가진 현금으로 살 수 있는 가장 비싼 집 (만원)
+  let lo = 0, hi = 400000;
+  for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (moneyCalc({ ...p, price: mid }).short <= 0) lo = mid; else hi = mid; }
+  return Math.floor(lo / 100) * 100;
+}
+
+const Money = {
+  get() { try { return JSON.parse(localStorage.getItem("money-v1")) || {}; } catch { return {}; } },
+  save(v) { localStorage.setItem("money-v1", JSON.stringify(v)); },
+};
+
+async function renderMoney(app, sggArg, priceArg) {
+  const N = await load("news.json").catch(() => null);
+  const mort = N?.indicators?.mortgage?.points?.at(-1);
+  const saved = Money.get();
+  const st = Object.assign({ price: 90000, sgg: "", hold: "none", income: 8000, debt: 0, cash: 30000, rate: mort ? mort[1] : 4.5,
+    years: 30, stress: 3.0, dsr: 40, big: false, etc: 300 }, saved);
+  if (sggArg) st.sgg = sggArg;
+  if (priceArg) st.price = +priceArg;
+  const regionOpts = ["서울", "경기", "인천"].map(s => `<optgroup label="${s}">` + Object.entries(LATEST.regionNames)
+    .filter(([c]) => sidoOf(c) === s && !["28110", "28140", "28260", "41190", "41590"].includes(c))
+    .sort((a, b) => a[1].localeCompare(b[1], "ko")).map(([c, n]) => `<option value="${c}">${esc(n)}${REGULATED.has(c) ? " · 규제" : ""}</option>`).join("") + `</optgroup>`).join("");
+  const num = (id, label, val, unit, hint, step = 1) => `<label class="f"><span>${label}</span><span class="inp"><input type="number" id="${id}" value="${val}" step="${step}" min="0"><em>${unit}</em></span>${hint ? `<small>${hint}</small>` : ""}</label>`;
+  app.innerHTML = `
+    <div class="money">
+      <section class="panel">
+        <h2>살 집</h2>
+        <div class="form">
+          ${num("mPrice", "집값", st.price, "만원", `<span id="mPriceTxt"></span>`, 1000)}
+          <label class="f"><span>지역</span><select id="mSgg"><option value="">지역 고르기</option>${regionOpts}</select><small id="mRegTxt"></small></label>
+          <label class="f chk"><input type="checkbox" id="mBig"${st.big ? " checked" : ""}> 전용 85㎡ 초과 (농어촌특별세 0.2%)</label>
+        </div>
+        <h2 style="margin-top:20px">내 상황</h2>
+        <div class="form">
+          <label class="f"><span>집 보유</span><select id="mHold">${Object.entries(HOLD).map(([k, v]) => `<option value="${k}"${k === st.hold ? " selected" : ""}>${v}</option>`).join("")}</select></label>
+          ${num("mCash", "지금 쓸 수 있는 현금", st.cash, "만원", "예금·전세보증금 돌려받을 돈 등", 500)}
+          ${num("mIncome", "부부 합산 연소득", st.income, "만원", "세전", 100)}
+          ${num("mDebt", "다른 대출 1년 원리금", st.debt, "만원", "신용대출·자동차 할부 등, 없으면 0", 100)}
+        </div>
+        <h2 style="margin-top:20px">대출 조건</h2>
+        <div class="form">
+          ${num("mRate", "주담대 금리", st.rate, "%", mort ? `최근 은행 평균 ${mort[1]}% (${mort[0].slice(0, 4)}.${mort[0].slice(4)}, 한국은행)` : "", 0.05)}
+          ${num("mYears", "만기", st.years, "년", "수도권은 최대 30년", 1)}
+          ${num("mStress", "스트레스 금리", st.stress, "%p", "DSR 계산 때만 더하는 금리. 수도권 변동금리 3.0%p, 고정 기간이 길면 줄어요", 0.1)}
+          ${num("mEtc", "기타 비용", st.etc, "만원", "법무사·등기·이사 등 대략", 50)}
+        </div>
+      </section>
+      <div>
+        <section class="panel" id="mResult"></section>
+        <section class="panel" id="mTable"></section>
+      </div>
+    </div>
+    <p class="note">${RULES_AS_OF} 기준 규칙으로 계산한 <b>대략적인 값</b>이에요: 규제지역은 서울 전역과 경기 15곳(과천·광명·성남 분당·수정·중원·수원 장안·팔달·영통·안양 동안·용인 수지·기흥·의왕·하남·구리·화성 동탄), 수도권 주담대 최대 6억(규제지역 15억 초과 4억, 25억 초과 2억), 은행 DSR 40%. 취득세는 1주택 취득 기준, 중개보수는 법정 상한에 부가세 10%를 더했어요. 디딤돌·보금자리 같은 정책대출과 은행별 심사는 반영하지 않았어요. 실제 한도는 은행 상담으로 확인하세요.</p>`;
+  $("#mSgg").value = st.sgg;
+  const read = () => {
+    const v = (id) => +$(id).value || 0;
+    Object.assign(st, { price: v("#mPrice"), sgg: $("#mSgg").value, hold: $("#mHold").value, income: v("#mIncome"), debt: v("#mDebt"),
+      cash: v("#mCash"), rate: v("#mRate"), years: Math.min(50, Math.max(1, v("#mYears"))), stress: v("#mStress"), big: $("#mBig").checked, etc: v("#mEtc") });
+    Money.save(st);
+  };
+  const draw = () => {
+    read();
+    $("#mPriceTxt").textContent = st.price ? won(st.price) : "";
+    const R = moneyCalc(st), L = R.L;
+    $("#mRegTxt").textContent = st.sgg ? (L.reg ? "규제지역 (투기과열지구·조정대상지역)" : "비규제 지역") : "지역을 고르면 규제 여부가 반영돼요";
+    const lim = [["ltv", `집값의 ${L.ltv}% (LTV)`, R.byLtv, L.why], ["cap", "대출 최대 금액", L.cap, L.capWhy], ["dsr", `소득 기준 (DSR ${st.dsr}%)`, R.byDsr, `금리 ${st.rate}% + 스트레스 ${st.stress}%p로 계산`]];
+    const maxL = Math.max(...lim.map(x => Number.isFinite(x[2]) ? x[2] : 0), 1);
+    const ok = R.short <= 0;
+    $("#mResult").innerHTML = `
+      <h2>결과</h2>
+      <div class="big-row">
+        <div><div class="label">대출 가능액 (대략)</div><div class="score-big">${won(R.loan)}</div><div class="note">월 상환 약 ${won(Math.round(R.monthly))} (원리금균등 ${st.years}년)</div></div>
+        <div><div class="label">필요한 내 현금</div><div class="score-big">${won(Math.round(R.need))}</div><div class="note">집값 − 대출 + 세금·비용</div></div>
+        <div><div class="label">${ok ? "남는 돈" : "부족한 돈"}</div><div class="score-big ${ok ? "ok" : "up"}">${won(Math.abs(Math.round(R.short)))}</div><div class="note">지금 현금 ${won(st.cash)} 기준</div></div>
+      </div>
+      <h3 style="margin-top:18px">대출 한도는 셋 중 가장 작은 값으로 정해져요</h3>
+      <div class="lims">${lim.map(([k, l, v, why]) => `<div class="lim${k === R.bind ? " bind" : ""}"><span>${l}${k === R.bind ? ` <b class="badge b-high">이게 한도를 정해요</b>` : ""}</span><div class="lbar"><div style="width:${Number.isFinite(v) ? Math.max(1, v / maxL * 100) : 100}%"></div></div><span class="num">${Number.isFinite(v) ? won(Math.floor(v)) : "제한 없음"}</span><small>${esc(why || "")}</small></div>`).join("")}</div>
+      <h3 style="margin-top:18px">세금·비용</h3>
+      <table class="mini"><tbody>
+        <tr><td>취득세 ${R.tax.rate}%</td><td class="num">${won(Math.round(R.tax.tax))}</td></tr>
+        <tr><td>지방교육세${st.big ? " · 농어촌특별세" : ""}</td><td class="num">${won(Math.round(R.tax.edu + R.tax.rural))}</td></tr>
+        ${R.tax.relief ? `<tr><td>생애최초 감면 (조건 충족 시)</td><td class="num">−${won(Math.round(R.tax.relief))}</td></tr>` : ""}
+        <tr><td>중개보수 상한 (부가세 포함)</td><td class="num">${won(Math.round(R.fee))}</td></tr>
+        <tr><td>기타 비용</td><td class="num">${won(st.etc)}</td></tr>
+        <tr class="sum"><td>합계</td><td class="num">${won(Math.round(R.cost))}</td></tr>
+      </tbody></table>
+      <div class="callout">지금 현금으로 이 지역에서 살 수 있는 집값은 최대 <b>${won(maxPrice(st))}</b> 정도예요.</div>`;
+    const prices = [50000, 70000, 90000, 120000, 150000, 200000];
+    $("#mTable").innerHTML = `<h2>집값별로 보면</h2><div class="tbl-wrap"><table><thead><tr><th>집값</th><th class="num">대출</th><th class="num">필요한 현금</th><th class="num">월 상환</th><th></th></tr></thead><tbody>${prices.map(pr => {
+      const r = moneyCalc({ ...st, price: pr });
+      return `<tr><td>${won(pr)}</td><td class="num">${won(r.loan)}</td><td class="num">${won(Math.round(r.need))}</td><td class="num">${won(Math.round(r.monthly))}</td><td>${r.short <= 0 ? `<span class="badge b-ok">가능</span>` : `<span class="badge b-no">${won(Math.round(r.short))} 부족</span>`}</td></tr>`;
+    }).join("")}</tbody></table></div><p class="note">지금 고른 지역·조건 그대로 집값만 바꿔 계산했어요.</p>`;
+  };
+  draw();
+  app.querySelectorAll("input, select").forEach(el => el.addEventListener("input", draw));
+}
+
 async function route() {
   hideTip();
   const h = location.hash.replace(/^#\/?/, "");
@@ -1006,6 +1180,7 @@ async function route() {
     if (page === "watch") await renderWatch(app);
     else if (page === "apply") await renderApply(app);
     else if (page === "news") await renderNews(app);
+    else if (page === "money") await renderMoney(app, a, b);
     else if (page === "ranking") await renderRanking(app);
     else if (page === "regions") await renderRegions(app, a);
     else if (page === "c") await renderComplex(app, a, b);
