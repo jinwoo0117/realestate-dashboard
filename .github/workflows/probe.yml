@@ -1,0 +1,13 @@
+name: KOSIS 점검 (일회성)
+on: workflow_dispatch
+permissions: { contents: read }
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python scripts/kosis_probe.py
+        env: { KOSIS_KEY: "${{ secrets.KOSIS_KEY }}" }
