@@ -2476,7 +2476,7 @@ function eraChart(el, H, months, onPick) {
   ERAS.forEach(er => {
     const a = X(idx(er.s)), b = X(er.e ? idx(er.e) : n - 1), w = b - a;
     if (w <= 0) return;
-    const on = er.id === eraState.sel, st = eraStats(H, er, months);
+    const on = er.id === eraState.sel, st0 = eraStats(H, er, months), st = { seoul: S[st0.s] && S[st0.e] ? (S[st0.e] / S[st0.s] - 1) * 100 : st0.seoul };
     svg += `<g class="era${on ? " on" : ""}" data-id="${er.id}"><rect x="${a}" y="${m.t}" width="${w}" height="${ih}" fill="${LEAN_COLOR[er.lean]}" opacity="${on ? .30 : .13}"/>`
       + `<line x1="${a}" x2="${a}" y1="${m.t}" y2="${m.t + ih}" stroke="var(--surface)" stroke-width="2"/>`
       + (!small && w > 34 && !er.short ? `<text class="era-name" x="${a + w / 2}" y="${m.t - 26}" text-anchor="middle">${esc(er.name)}</text><text class="era-pct ${st.seoul >= 0 ? "up" : "down"}" x="${a + w / 2}" y="${m.t - 10}" text-anchor="middle">${st.seoul >= 0 ? "+" : ""}${Math.round(st.seoul)}%</text>` : "")
