@@ -1,0 +1,12 @@
+name: 위치 자료 시험 (일회성)
+on: workflow_dispatch
+permissions: { contents: read }
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python scripts/geo.py --store /tmp/st && ls -la /tmp/st

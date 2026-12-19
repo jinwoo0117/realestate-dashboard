@@ -9,7 +9,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 BBOX = "36.85,125.95,38.35,127.95"  # 수도권 (남,서,북,동)
-ENDPOINTS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]
+ENDPOINTS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter",
+             "https://maps.mail.ru/osm/tools/overpass/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]
+
+# Actions 러너에 IPv6 길이 없어서 'Network is unreachable'이 나는 경우가 있어 IPv4만 씀
+import socket
+_gai = socket.getaddrinfo
+socket.getaddrinfo = lambda host, *a, **k: [x for x in _gai(host, *a, **k) if x[0] == socket.AF_INET] or _gai(host, *a, **k)
 Q_STATION = f'[out:json][timeout:300];(node["railway"="station"]({BBOX});way["railway"="station"]({BBOX}););out center tags;'
 Q_APT = (f'[out:json][timeout:600];(way["landuse"="residential"]["name"]({BBOX});relation["landuse"="residential"]["name"]({BBOX});'
          f'way["building"="apartments"]["name"]({BBOX}););out center tags;')
@@ -23,7 +29,11 @@ def overpass(q):
                 req = urllib.request.Request(url, data=urllib.parse.urlencode({"data": q}).encode(),
                                              headers={"User-Agent": "realestate-dashboard (GitHub Actions)"})
                 with urllib.request.urlopen(req, timeout=700) as r:
-                    return json.loads(r.read().decode("utf-8"))["elements"]
+                    body = r.read().decode("utf-8", "replace")
+                try:
+                    return json.loads(body)["elements"]
+                except ValueError:
+                    raise RuntimeError("JSON 아님: " + body[:200].replace("\n", " "))
             except Exception as e:  # noqa: BLE001
                 last = e
                 print(f"  overpass {url} 실패: {e}", flush=True)
