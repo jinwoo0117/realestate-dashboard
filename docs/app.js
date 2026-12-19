@@ -1208,7 +1208,6 @@ async function renderMoney(app, sggArg, priceArg) {
     .sort((a, b) => a[1].localeCompare(b[1], "ko")).map(([c, n]) => `<option value="${c}">${esc(n)}${REGULATED.has(c) ? " · 규제" : ""}</option>`).join("") + `</optgroup>`).join("");
   const num = (id, label, val, unit, hint, step = 1) => `<label class="f"><span>${label}</span><span class="inp"><input type="number" id="${id}" value="${val}" step="${step}" min="0"><em>${unit}</em></span>${hint ? `<small>${hint}</small>` : ""}</label>`;
   app.innerHTML = `
-    <div class="row"><div class="seg"><a class="tab on" href="#/money">집 살 때 자금</a><a class="tab" href="#/rent">전월세 갱신</a></div></div>
     <div class="money">
       <section class="panel">
         <h2>살 집</h2>
@@ -1383,7 +1382,6 @@ async function renderRent(app) {
   const st = Object.assign({ dep: 10000, rent: 100, conv: Math.min(10, (base ? base[1] : 2.5) + 2), newDep: 5000 }, saved);
   const num = (id, label, val, unit, hint, step = 1) => `<label class="f"><span>${label}</span><span class="inp"><input type="number" id="${id}" value="${val}" step="${step}" min="0"><em>${unit}</em></span>${hint ? `<small>${hint}</small>` : ""}</label>`;
   app.innerHTML = `
-    <div class="row"><div class="seg"><a class="tab" href="#/money">집 살 때 자금</a><a class="tab on" href="#/rent">전월세 갱신</a></div></div>
     <div class="money">
       <section class="panel"><h2>지금 계약</h2><div class="form">
         ${num("rDep", "보증금", st.dep, "만원", "", 500)}
@@ -1861,11 +1859,47 @@ function dealChart(el, sale, rent, years) {
   el.onmouseleave = hideTip;
 }
 
+
+// ------------------------------------------------------------------ 메뉴 (큰 묶음 5개 + 묶음 안 작은 탭)
+const NAV_GROUPS = {
+  home: [["home", "#/", "홈"], ["watch", "#/watch", "관심 목록"], ["guide", "#/guide", "기준 안내"]],
+  market: [["trades", "#/trades", "실거래"], ["regions", "#/regions", "지역 지도"], ["map", "#/map", "단지 지도"], ["explore", "#/explore", "지역 탐색"], ["top", "#/top", "랭킹"], ["ranking", "#/ranking", "고점 대비 하락"]],
+  apply: [["apply", "#/apply", "청약 일정·경쟁률"]],
+  mine: [["money", "#/money", "자금·대출 계산"], ["rent", "#/rent", "전월세 갱신"], ["schools", "#/schools", "학교"]],
+  news: [["news", "#/news", "뉴스·정책"]],
+};
+const PAGE_GROUP = Object.fromEntries(Object.entries(NAV_GROUPS).flatMap(([g, items]) => items.map(([p]) => [p, g])));
+PAGE_GROUP.c = "market";
+function setNav(page) {
+  const g = PAGE_GROUP[page] || "home";
+  document.querySelectorAll("#nav a").forEach(x => x.classList.toggle("on", x.dataset.group === g));
+  const items = NAV_GROUPS[g];
+  $("#subnav").innerHTML = items.length > 1 ? items.map(([p, href, l]) => `<a href="${href}" class="${p === page ? "on" : ""}">${l}</a>`).join("") : "";
+  $("#subnav").hidden = items.length <= 1;
+}
+
+
+// ------------------------------------------------------------------ 앱으로 설치 (홈 화면에 추가)
+let installEvt = null;
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvt = e; showInstall(); });
+function showInstall() {
+  if (matchMedia("(display-mode: standalone)").matches || navigator.standalone || localStorage.getItem("installHidden")) return;
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  if (!installEvt && !ios) return;
+  let el = $("#install");
+  if (!el) { el = document.createElement("div"); el.id = "install"; el.className = "install-hint"; document.body.appendChild(el); }
+  el.innerHTML = `<span>${installEvt ? "이 대시보드를 앱처럼 홈 화면에 둘 수 있어요." : "Safari 아래쪽 <b>공유</b> 버튼 → <b>홈 화면에 추가</b>를 누르면 앱처럼 쓸 수 있어요."}</span>
+    ${installEvt ? `<button class="btn primary" id="instGo">앱 설치</button>` : ""}<button class="btn" id="instNo">닫기</button>`;
+  if ($("#instGo")) $("#instGo").onclick = async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; el.remove(); };
+  $("#instNo").onclick = () => { localStorage.setItem("installHidden", "1"); el.remove(); };
+}
+setTimeout(showInstall, 1500);
+
 async function route() {
   hideTip();
   const h = location.hash.replace(/^#\/?/, "");
   const [page, a, b] = h.split("/");
-  document.querySelectorAll("#nav a").forEach(x => x.classList.toggle("on", x.dataset.route === ({ rent: "money" }[page] || page || "home") || (page === "c" && false)));
+  setNav(page || "home");
   const app = $("#app");
   try {
     if (page === "watch") await renderWatch(app);
