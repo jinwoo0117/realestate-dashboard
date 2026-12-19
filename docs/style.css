@@ -489,3 +489,13 @@ h2 { font-size: 17px; }
 .era-chip.on { border-color: var(--text); background: var(--text); color: var(--surface); }
 .era-chip.on b.up, .era-chip.on b.down { color: inherit; }
 @media (min-width: 1000px) { .tlist { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; } }
+/* 정권별: 정당 계열 색(연하게) + 무채색 선 */
+:root { --lean-con: #c2413b; --lean-pro: #2f63ad; --lean-act: #8c8680; --lean-con-bg: #fbe9e7; --lean-pro-bg: #e6eef9; --lean-act-bg: #f1f0ee; --line-seoul: #2b2420; --line-kor: #8a8178; }
+@media (prefers-color-scheme: dark) { :root { --lean-con: #ef8a82; --lean-pro: #8db3ec; --lean-act: #a8a29b; --lean-con-bg: #3a2624; --lean-pro-bg: #222d3d; --lean-act-bg: #2e2b28; --line-seoul: #f3ece2; --line-kor: #a89f95; } }
+.era-canvas { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 8px 6px 2px; }
+@media (prefers-color-scheme: dark) { .era-canvas { background: #1c1a18; } }
+.era-canvas .series.era-line { stroke-width: 2.2; }
+.era text.era-name { font-weight: 600; }
+.era text.era-pct { fill: var(--text); }
+.lg i.dash { background: repeating-linear-gradient(90deg, var(--line-kor) 0 5px, transparent 5px 8px); }
+.era-chip b { color: var(--text); }

@@ -2385,7 +2385,8 @@ function renderTerms(app) {
 // ------------------------------------------------------------------ 화면: 정권별 집값 (사실과 해석을 나눠서)
 // 지수는 한국은행 ECOS에 실린 KB 주택매매가격지수(월별, 2022년 1월=100). 정책 연표는 정부 발표 기준 사실만 적고,
 // '흔히 꼽는 원인'은 해석이라 따로 표시해요. 성향은 소속 정당 계열을 기준으로 단순하게 나눈 거예요.
-const LEAN_COLOR = { "보수": "var(--cat-3)", "진보": "var(--cat-4)", "대행": "var(--cat-0)" };
+const LEAN_COLOR = { "보수": "var(--lean-con)", "진보": "var(--lean-pro)", "대행": "var(--lean-act)" };
+const LEAN_BG = { "보수": "var(--lean-con-bg)", "진보": "var(--lean-pro-bg)", "대행": "var(--lean-act-bg)" };
 const LEAN_LABEL = { "보수": "보수 계열", "진보": "진보 계열", "대행": "권한대행" };
 const ERAS = [
   { id: "jdh", name: "전두환", s: "198009", e: "198802", party: "민주정의당", lean: "보수", short: true,
@@ -2477,9 +2478,9 @@ function eraChart(el, H, months, onPick) {
     const a = X(idx(er.s)), b = X(er.e ? idx(er.e) : n - 1), w = b - a;
     if (w <= 0) return;
     const on = er.id === eraState.sel, st0 = eraStats(H, er, months), st = { seoul: S[st0.s] && S[st0.e] ? (S[st0.e] / S[st0.s] - 1) * 100 : st0.seoul };
-    svg += `<g class="era${on ? " on" : ""}" data-id="${er.id}"><rect x="${a}" y="${m.t}" width="${w}" height="${ih}" fill="${LEAN_COLOR[er.lean]}" opacity="${on ? .30 : .13}"/>`
+    svg += `<g class="era${on ? " on" : ""}" data-id="${er.id}"><rect x="${a}" y="${m.t}" width="${w}" height="${ih}" fill="${on ? LEAN_COLOR[er.lean] : LEAN_BG[er.lean]}" opacity="${on ? .16 : 1}"/>`
       + `<line x1="${a}" x2="${a}" y1="${m.t}" y2="${m.t + ih}" stroke="var(--surface)" stroke-width="2"/>`
-      + (!small && w > 34 && !er.short ? `<text class="era-name" x="${a + w / 2}" y="${m.t - 26}" text-anchor="middle">${esc(er.name)}</text><text class="era-pct ${st.seoul >= 0 ? "up" : "down"}" x="${a + w / 2}" y="${m.t - 10}" text-anchor="middle">${st.seoul >= 0 ? "+" : ""}${Math.round(st.seoul)}%</text>` : "")
+      + (!small && w > 34 && !er.short ? `<text class="era-name" x="${a + w / 2}" y="${m.t - 26}" text-anchor="middle" style="fill:${LEAN_COLOR[er.lean]}">${esc(er.name)}</text><text class="era-pct" x="${a + w / 2}" y="${m.t - 10}" text-anchor="middle">${st.seoul >= 0 ? "▲" : "▼"}${Math.abs(Math.round(st.seoul))}%</text>` : "")
       + `<rect class="era-hit" x="${a}" y="0" width="${w}" height="${m.t}" fill="transparent"/></g>`;
   });
   svg += `<g class="axis">`;
@@ -2487,8 +2488,8 @@ function eraChart(el, H, months, onPick) {
   months.forEach((ym, i) => { const y = +ym.slice(0, 4); if (ym.endsWith("01") && y % (small ? 10 : 5) === 0) svg += `<text x="${X(i)}" y="${Hh - 6}" text-anchor="middle">${y}</text>`; });
   svg += `<line class="baseline" x1="${m.l}" x2="${m.l + iw}" y1="${m.t + ih}" y2="${m.t + ih}"/></g>`;
   const path = (M) => months.map((ym, i) => M[ym] == null ? "" : `${i && M[months[i - 1]] != null ? "L" : "M"}${X(i).toFixed(1)},${Y(M[ym]).toFixed(1)}`).join("");
-  const lines = [["서울", S, "var(--cat-1)"], ["전국", K, "var(--cat-2)"]];
-  lines.forEach(([, M, c]) => { svg += `<path class="series" d="${path(M)}" stroke="${c}"/>`; });
+  const lines = [["서울", S, "var(--line-seoul)", ""], ["전국", K, "var(--line-kor)", "6 4"]];
+  lines.forEach(([, M, c, dash]) => { svg += `<path class="series era-line" d="${path(M)}" stroke="${c}"${dash ? ` stroke-dasharray="${dash}"` : ""}/>`; });
   const ends = lines.map(([nm, M]) => ({ nm, y: Y(M[months.at(-1)] ?? 0) })).sort((a, b) => a.y - b.y);
   if (ends[1].y - ends[0].y < 14) ends[1].y = ends[0].y + 14;
   ends.forEach(e => { svg += `<text class="endlabel" x="${m.l + iw + 6}" y="${e.y + 4}">${e.nm}</text>`; });
@@ -2533,10 +2534,10 @@ async function renderEras(app) {
   const fmtR = (v) => v == null ? "-" : v.toFixed(2) + "%";
   app.innerHTML = `
     <section class="panel">
-      <div class="glance-hero" style="margin:0 0 10px">${HOUSE_ART}<div><b>정권별 집값</b><p>1986년부터 서울·전국 아파트값이 어떻게 움직였는지 대통령 임기별로 나눠 봤어요. 띠 색은 대통령 소속 정당(여당) 계열이에요. 위쪽 띠나 표를 누르면 그때 정책과 배경이 나와요.</p></div></div>
-      <div class="row legend-row">${["보수", "진보", "대행"].map(l => `<span class="lg"><i style="background:${LEAN_COLOR[l]}"></i>${LEAN_LABEL[l]}</span>`).join("")}<span class="lg"><i class="ln" style="background:var(--cat-1)"></i>서울 아파트</span><span class="lg"><i class="ln" style="background:var(--cat-2)"></i>전국 아파트</span></div>
+      <div class="glance-hero" style="margin:0 0 10px">${HOUSE_ART}<div><b>정권별 집값</b><p>1986년부터 서울·전국 아파트값이 어떻게 움직였는지 대통령 임기별로 나눠 봤어요. 띠 색은 대통령 소속 정당(여당) 계열로, 보수는 빨강, 진보는 파랑이에요. 위쪽 띠나 표를 누르면 그때 정책과 배경이 나와요.</p></div></div>
+      <div class="row legend-row">${["보수", "진보", "대행"].map(l => `<span class="lg"><i style="background:${LEAN_COLOR[l]}"></i>${LEAN_LABEL[l]}</span>`).join("")}<span class="lg"><i class="ln" style="background:var(--line-seoul)"></i>서울 아파트</span><span class="lg"><i class="ln dash"></i>전국 아파트</span></div>
       <div class="row" style="margin:0 0 4px"><div class="seg" id="eraReal"><button class="${eraView.real ? "" : "on"}" data-v="0">그대로</button><button class="${eraView.real ? "on" : ""}" data-v="1"${H.series.cpi ? "" : " disabled"}>물가 반영</button></div><span class="note">물가 반영 = 그때 돈 가치를 지금 돈으로 바꿔 본 값</span></div>
-      <div id="eraChart"></div>
+      <div id="eraChart" class="era-canvas"></div>
       <div class="ev-box" id="evBox"></div>
       <div class="era-chips" id="eraChips"></div>
       <p class="note">통계값: KB 아파트 매매가격지수(2022년 1월 = 100, 월별). 100보다 크면 2022년 1월보다 비싸다는 뜻이에요. 실제 거래가가 아니에요. 출처: 한국은행 경제통계시스템(ECOS) 901Y062 · 자료 끝 ${lastTxt} · 받은 시각 ${esc(H.updatedAt || "")}</p>
@@ -2568,7 +2569,7 @@ async function renderEras(app) {
     app.querySelectorAll(".era-tbl tr[data-id]").forEach(tr => tr.classList.toggle("on", tr.dataset.id === eraState.sel));
   };
   let pick = (id) => { eraState.sel = id; eraChart($("#eraChart"), H, months, (x) => pick(x)); draw(); $("#eraDetail").scrollIntoView({ behavior: "smooth", block: "nearest" }); };
-  const chips = () => { $("#eraChips").innerHTML = rows.filter(r => !r.er.short).map(({ er, st }) => `<button class="era-chip${er.id === eraState.sel ? " on" : ""}" data-id="${er.id}"><i style="background:${LEAN_COLOR[er.lean]}"></i>${esc(er.name)} <b class="${st.seoul >= 0 ? "up" : "down"}">${st.seoul >= 0 ? "+" : ""}${Math.round(st.seoul)}%</b></button>`).join(""); $("#eraChips").querySelectorAll("button").forEach(b => b.onclick = () => pick(b.dataset.id)); };
+  const chips = () => { $("#eraChips").innerHTML = rows.filter(r => !r.er.short).map(({ er, st }) => `<button class="era-chip${er.id === eraState.sel ? " on" : ""}" data-id="${er.id}"><i style="background:${LEAN_COLOR[er.lean]}"></i>${esc(er.name)} <b>${st.seoul >= 0 ? "▲" : "▼"}${Math.abs(Math.round(st.seoul))}%</b></button>`).join(""); $("#eraChips").querySelectorAll("button").forEach(b => b.onclick = () => pick(b.dataset.id)); };
   const pick0 = pick; pick = (id) => { pick0(id); chips(); };
   eraChart($("#eraChart"), H, months, pick); chips(); drawEvBox();
   $("#eraReal").onclick = (e) => { const b = e.target.closest("button"); if (!b || b.disabled) return; eraView.real = b.dataset.v === "1"; $("#eraReal").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); eraChart($("#eraChart"), H, months, pick); };
