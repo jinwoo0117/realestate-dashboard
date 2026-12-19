@@ -2,6 +2,7 @@
 
 - KB 주택매매가격지수 (ECOS 901Y062): 서울 아파트(P63ACA), 전국 아파트(P63AC), 1986년 1월부터 월별
 - 기준금리 (ECOS 722Y001 / 0101000): 1999년 5월부터 월별
+- 소비자물가지수 (ECOS 901Y009 / 0): 물가 반영 집값 계산용
 
 '정권별 집값' 화면에 써요. 모두 '통계값'(지수)이고 실거래 한 건 한 건이 아니에요.
 ECOS_KEY가 없으면 체험용 키(sample, 한 번에 10줄)로 10달씩 나눠 받아요.
@@ -14,6 +15,7 @@ SERIES = [  # (id, 이름, 통계표, 항목, 시작월)
     ("seoulApt", "서울 아파트 매매가격지수(KB)", "901Y062", "P63ACA", "198601"),
     ("korApt", "전국 아파트 매매가격지수(KB)", "901Y062", "P63AC", "198601"),
     ("rate", "한국은행 기준금리", "722Y001", "0101000", "199905"),
+    ("cpi", "소비자물가지수(2020=100)", "901Y009", "0", "198601"),
 ]
 
 
@@ -83,7 +85,7 @@ def main():
         print(f"{name}: 이번에 {got}줄, 전체 {len(s)}개 ({s[0][0]}~{s[-1][0]} {s[-1][1]}), {time.time() - t0:.0f}초"
               + (f" / 오류 {err}" if err else ""), flush=True)
     old["updatedAt"] = dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).isoformat(timespec="minutes")
-    old["source"] = "한국은행 경제통계시스템(ECOS): KB국민은행 주택가격동향(901Y062), 기준금리(722Y001)"
+    old["source"] = "한국은행 경제통계시스템(ECOS): KB국민은행 주택가격동향(901Y062), 기준금리(722Y001), 소비자물가지수(901Y009)"
     path.write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
 
 
