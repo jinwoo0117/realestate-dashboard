@@ -14,18 +14,27 @@ API = "https://kosis.kr/openapi/Param/statisticsParameterData.do"
 SIDO = {"11": ("서울", SEOUL), "28": ("인천", INCHEON), "41": ("경기", GYEONGGI)}
 SIDO_FULL = {"서울특별시": "11", "서울": "11", "인천광역시": "28", "인천": "28", "경기도": "41", "경기": "41"}
 KEY = os.environ.get("KOSIS_KEY", "")
+DOWN = {"n": 0}  # 연결 실패가 이어지면 이번 실행은 그만 (다음 실행에서 이어 받음)
+
+
+class Down(Exception):
+    pass
 
 
 def get(**q):
     q.update(method="getList", apiKey=KEY, format="json", jsonVD="Y")
     url = API + "?" + urllib.parse.urlencode(q)
-    for i in range(3):
+    if DOWN["n"] >= 2:
+        raise Down("KOSIS 연결이 계속 안 돼서 이번에는 멈춤")
+    for i in range(2):
         try:
-            with urllib.request.urlopen(url, timeout=150) as r:
+            with urllib.request.urlopen(url, timeout=90) as r:
                 d = json.loads(r.read().decode("utf-8", "replace"))
+            DOWN["n"] = 0
         except Exception as e:
             err = e
-            time.sleep(3 * (i + 1))
+            DOWN["n"] += 1
+            time.sleep(5)
             continue
         if isinstance(d, dict) and d.get("err"):
             raise RuntimeError(f"KOSIS err {d.get('err')}: {d.get('errMsg')}")
@@ -44,6 +53,11 @@ def get_range(months, chunk, **q):
             if "err 30" not in str(e):  # 30 = 그 기간 자료 없음 (아직 공표 전)
                 raise
             got = []
+        except Exception as e:  # noqa: BLE001  연결 실패: 받은 데까지만 쓰고 나머지는 다음 실행에서
+            print(f"  {q.get('tblId')} {part[0]}~: 멈춤 ({e})", flush=True)
+            if not rows:
+                raise
+            break
         rows += got
         print(f"  {q.get('tblId')} {part[0]}~{part[-1]}: {len(got)}줄, {time.time() - t0:.0f}초", flush=True)
         time.sleep(1)
