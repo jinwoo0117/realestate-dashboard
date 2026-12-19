@@ -429,3 +429,9 @@ h2 { font-size: 17px; }
   .era-tbl td { white-space: normal; padding: 8px 4px; }
   .era-tbl td.num { white-space: nowrap; }
 }
+.term-kid { font-size: 15px; line-height: 1.7; margin: 0 0 10px; padding: 10px 12px; border-left: 3px solid var(--accent); background: var(--surface); }
+.term-kid b, .term-lbl { display: block; font-size: 12px; color: var(--accent); margin-bottom: 2px; }
+.term-lbl { color: var(--muted); }
+.term p { font-size: 14px; color: var(--text); }
+#tcat { overflow-x: auto; max-width: 100%; flex-wrap: nowrap; scrollbar-width: none; }
+#tcat button { white-space: nowrap; flex: none; }
