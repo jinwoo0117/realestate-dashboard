@@ -15,6 +15,8 @@ import hashlib
 import json
 import math
 import statistics
+
+import build_extra as bx
 import sys
 from collections import defaultdict
 from datetime import datetime, timedelta
@@ -150,7 +152,7 @@ def main():
                 latest_rows.append([sgg, r[C["dong"]], r[C["apt"]], area, r[C["floor"]], price, r[C["date"]],
                                     r[C["type"]], cancel, r[C["cancelDate"]], r[C["firstSeen"]],
                                     r[C["newHigh"]], r[C["prevMax"]], cid, (base, round(area))])
-            if len(trades_by_base[base]) < 80:
+            if len(trades_by_base[base]) < 300:
                 trades_by_base[base].append([r[C["date"]], area, r[C["floor"]], price, r[C["aptDong"]],
                                              r[C["type"]], cancel])
             if cancel:
@@ -173,8 +175,16 @@ def main():
 
     # 3-1) 최근 거래마다 같은 단지·면적의 보관 기간 최고가를 붙인다 (주요 거래·하락 순위용)
     peaks = {k: max(p for ym in v for p, _, _ in v[ym]) for k, v in by_area.items()}
+    hist = bx.unit_history(by_area)
+    pm_all = bx.prev_max_table(hist)
+    since6 = (today_d - timedelta(days=183)).strftime("%Y-%m-%d")
+    rents, rent_months = bx.load_rents(store, (today_d - timedelta(days=1100)).strftime("%Y-%m-%d"))
+    jr = bx.jeonse_ratio(hist, rents, since6)
     for x in latest_rows:
-        x[14] = peaks.get(x[14])
+        u = x[14]
+        x[14] = peaks.get(u)
+        x.append(pm_all.get((u, x[6], x[5])))  # 보관 기간 안에서 이 거래 직전까지의 최고가
+        x.append(jr.get(u))                    # 같은 단지·면적 최근 6개월 전세가율
 
     # 3-2) 실거래 기반 가격지수: 같은 단지·같은 면적이 이번 달과 직전 비교 달에 모두 거래된 경우만 짝지어
     #      가격 비율의 중앙값으로 지수를 이어 붙인다(첫 달 = 100). 통계값이며 공식 지수가 아님.
@@ -217,6 +227,7 @@ def main():
         "cancelled": sum(1 for x in latest_rows if x[8] and (x[9] or "") >= cancel_since),
         "last7days": sum(1 for x in live if x[6] >= week_ago),
         "total": len(live),
+        "dropToday": sum(1 for x in latest_rows if x[10] == today and not x[8] and x[12] and x[5] < x[12]),
     }
     dump(out / "latest.json", {
         "generatedAt": meta["updatedAt"], "today": today,
@@ -226,7 +237,8 @@ def main():
         "source": "국토교통부 아파트 매매 실거래가 상세 자료 (공공데이터포털)",
         "regionNames": {k: v for k, v in REGIONS.items()},
         "columns": ["sgg", "dong", "apt", "area", "floor", "price", "date", "type", "cancel",
-                    "cancelDate", "firstSeen", "newHigh", "prevMax", "cid", "peak"],
+                    "cancelDate", "firstSeen", "newHigh", "prevMax", "cid", "peak", "prevTop", "jr"],
+        "rentMonths": rent_months,
         "trades": latest_rows,
     })
 
@@ -247,8 +259,9 @@ def main():
             for ym in sorted(monthly):
                 ps = [t[0] for t in monthly[ym]]
                 series.append([ym, med(ps), min(ps), max(ps), len(ps)])
+            rs = [list(r) for r in rents.get((base, a), [])][-150:]
             areas[str(a)] = {"peak": [peak[0], peak[1]], "last": [last[0], last[1], last[2]],
-                             "n": len(all_tr), "series": series}
+                             "n": len(all_tr), "series": series, "jr": jr.get((base, a)), "rents": rs}
             rec = [t[0] for ym in monthly if ym in recent for t in monthly[ym]]
             if rec:
                 rmed = med(rec)
@@ -302,7 +315,11 @@ def main():
     heat_out = {key: {b: [len(v[0]), med(v[0]), med(v[1])] for b, v in bs.items()} for key, bs in heat.items()}
     dump(out / "regions.json", {"months": all_months_asc, "buckets": ["전체"] + [b[0] for b in BUCKETS],
                                 "regions": regions_out, "heat": heat_out,
-                                "volMonths": [sorted(full), sorted(full_ago)], "idx": idx_out})
+                                "volMonths": [sorted(full), sorted(full_ago)], "idx": idx_out,
+                                "win": bx.window_metrics(
+                                    hist, pm_all, jr,
+                                    lambda u: None if complexes[u[0]]["sgg"] in LEGACY else complexes[u[0]]["sgg"],
+                                    today_d, lambda sgg: (sgg, sido_of(sgg), "수도권"), bucket_of)})
     build_apply(store, out, regions_out, today)
     if (store / "news.json").exists():
         news = json.loads((store / "news.json").read_text(encoding="utf-8"))
