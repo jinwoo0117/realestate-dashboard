@@ -60,6 +60,12 @@ jobs:
           ECOS_KEY: ${{ secrets.ECOS_KEY }}
         run: python scripts/news.py --store store
 
+      - name: 학교알리미 확인 (임시)
+        continue-on-error: true
+        env:
+          SCHOOLINFO_KEY: ${{ secrets.SCHOOLINFO_KEY }}
+        run: python scripts/schools_probe.py
+
       - name: 화면용 집계 만들기
         run: |
           mkdir -p site
