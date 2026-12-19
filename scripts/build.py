@@ -56,7 +56,14 @@ def main():
     args = ap.parse_args()
 
     store, out = Path(args.store), Path(args.out)
-    meta = json.loads((store / "meta.json").read_text(encoding="utf-8"))
+    meta_path = store / "meta.json"
+    if meta_path.exists():
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    else:  # 수집이 중간에 끊겨 meta가 없을 때: 보관된 달로 다시 만든다
+        have = sorted(p.name[:6] for p in (store / "archive").glob("*.json.gz"))
+        now = datetime.now()
+        meta = {"today": now.strftime("%Y-%m-%d"), "updatedAt": now.strftime("%Y-%m-%d %H:%M"),
+                "months": have, "missing": []}
     today = meta["today"]
     today_d = datetime.strptime(today, "%Y-%m-%d")
     months = sorted(meta["months"], reverse=True)  # 최신 달부터

@@ -42,7 +42,7 @@ jobs:
         if: always()
         run: |
           cd store
-          [ -f meta.json ] || exit 0
+          [ -d archive ] || exit 0
           rm -rf .git
           git init -q -b data
           git config user.name "github-actions[bot]"
