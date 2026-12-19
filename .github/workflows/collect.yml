@@ -1,0 +1,47 @@
+name: 실거래가 수집
+
+on:
+  schedule:
+    - cron: "30 21 * * *"   # 매일 오전 6시 30분(KST). 8시 브리핑 전에 끝나요.
+  workflow_dispatch:         # Actions 탭에서 손으로도 실행 가능
+    inputs:
+      backfill:
+        description: "최고가 표를 채울 개월 수 (처음 한 번만, 예: 24). 비워 두면 평소 수집"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 최고가 표 채우기 (처음 한 번)
+        if: ${{ github.event.inputs.backfill != '' }}
+        env:
+          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+        run: python scripts/collect.py --backfill "${{ github.event.inputs.backfill }}"
+
+      - name: 최근 3개월 수집
+        env:
+          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+        run: python scripts/collect.py --months 3
+
+      - name: 결과 커밋
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/data
+          git diff --cached --quiet || git commit -m "실거래 데이터 갱신 $(TZ=Asia/Seoul date +%F)"
+          git push
