@@ -1307,7 +1307,7 @@ async function renderMoney(app, sggArg, priceArg) {
         <section class="panel" id="mTable"></section>
       </div>
     </div>
-    <p class="note">${RULES_AS_OF} 기준 규칙으로 계산한 <b>대략적인 값</b>이에요: 규제지역은 서울 전역과 경기 15곳(과천·광명·성남 분당·수정·중원·수원 장안·팔달·영통·안양 동안·용인 수지·기흥·의왕·하남·구리·화성 동탄), 수도권 주담대 최대 6억(규제지역 15억 초과 4억, 25억 초과 2억), 은행 DSR 40%. 취득세는 1주택 취득 기준, 중개보수는 법정 상한에 부가세 10%를 더했어요. 디딤돌·보금자리 같은 정책대출과 은행별 심사는 반영하지 않았어요. 실제 한도는 은행 상담으로 확인하세요.</p>`;
+    <p class="note">${RULES_AS_OF} 기준 규칙으로 계산한 <b>대략적인 값</b>이에요: 규제지역은 서울 전역과 경기 15곳(과천·광명·성남 분당·수정·중원·수원 장안·팔달·영통·안양 동안·용인 수지·기흥·의왕·하남·구리·화성 동탄), 수도권 주담대 최대 6억(규제지역 15억 초과 4억, 25억 초과 2억), 은행 DSR 40%. 취득세는 1주택 취득 기준, 중개보수는 법정 상한에 부가세 10%를 더했어요. 디딤돌·보금자리 같은 정책대출은 <a href="#/policy">정책 대출</a> 화면에서 따로 볼 수 있어요. 은행별 심사는 반영하지 않았어요. 실제 한도는 은행 상담으로 확인하세요.</p>`;
   $("#mSgg").value = st.sgg;
   const read = () => {
     const v = (id) => +$(id).value || 0;
@@ -1939,7 +1939,7 @@ const NAV_GROUPS = {
   home: [["home", "#/", "홈"], ["watch", "#/watch", "관심 목록"], ["guide", "#/guide", "기준 안내"]],
   market: [["trades", "#/trades", "실거래"], ["regions", "#/regions", "지역 지도"], ["map", "#/map", "단지 지도"], ["explore", "#/explore", "지역 탐색"], ["top", "#/top", "랭킹"], ["ranking", "#/ranking", "고점 대비 하락"]],
   apply: [["apply", "#/apply", "청약 일정·경쟁률"]],
-  mine: [["money", "#/money", "자금·대출 계산"], ["rent", "#/rent", "전월세 갱신"], ["schools", "#/schools", "학교"], ["terms", "#/terms", "용어 사전"]],
+  mine: [["money", "#/money", "자금·대출 계산"], ["policy", "#/policy", "정책 대출"], ["rent", "#/rent", "전월세 갱신"], ["schools", "#/schools", "학교"], ["terms", "#/terms", "용어 사전"]],
   news: [["news", "#/news", "뉴스·정책"], ["reg", "#/reg", "규제 지역"], ["eras", "#/eras", "정권별 집값"]],
 };
 const PAGE_GROUP = Object.fromEntries(Object.entries(NAV_GROUPS).flatMap(([g, items]) => items.map(([p]) => [p, g])));
@@ -2687,6 +2687,130 @@ function regBadges(code, detail) {
   return `<ul class="reg-list">${rows.map(([k, l, z]) => `<li><span class="reg-dot" style="background:${l.color}"></span><div><b>${esc(l.label)}</b><div class="note">${esc(z.what)} · ${z.from.replaceAll("-", ".")}부터 ${z.to ? z.to.replaceAll("-", ".") + "까지" : "(기한 없음, 반기마다 검토)"}${z.note ? ` · ${esc(z.note)}` : ""}</div></div></li>`).join("")}</ul>`;
 }
 
+// ------------------------------------------------------------------ 화면: 정부 정책 대출 (디딤돌·보금자리·버팀목·신생아 특례)
+// 조건은 2026-12 기준으로 은행·기금 상품안내를 모아 정리한 '대략적인 값'이에요. 자주 바뀌니 신청 전 기금e든든·한국주택금융공사에서 꼭 확인.
+const POLICY_AS_OF = "2026-12-19";
+const POLICY = [
+  { id: "didim", kind: "buy", name: "디딤돌대출", who: "주택도시기금", link: "https://enhuf.molit.go.kr",
+    rate: [2.85, 4.15], note: "소득·만기에 따라 금리가 달라지고, 청약통장·자녀 등 우대금리로 더 내려가요(최저 1.5%).",
+    check: (u) => {
+      const nw = u.newlywed, kids2 = u.kids >= 2, first = u.first;
+      const inc = nw ? 8500 : (first || kids2) ? 7000 : 6000, priceCap = (nw || kids2) ? 60000 : 50000, cap = (nw || kids2) ? 32000 : first ? 24000 : 20000;
+      const ltv = first && !u.capital ? 80 : 70;
+      return { reasons: [[!u.owner, "무주택 세대주"], [u.income <= inc, `부부 합산 소득 ${won(inc)} 이하${nw ? " (신혼)" : first ? " (생애최초)" : kids2 ? " (2자녀 이상)" : ""}`],
+        [u.asset <= 51100, "순자산 5억 1,100만 원 이하"], [u.price <= priceCap, `집값 ${won(priceCap)} 이하`], [u.small, "전용 85㎡ 이하"]],
+        cap, ltv, label: nw ? "신혼부부 조건" : first ? "생애최초 조건" : kids2 ? "2자녀 이상 조건" : "일반 조건" };
+    } },
+  { id: "babyBuy", kind: "buy", name: "신생아 특례 디딤돌", who: "주택도시기금", link: "https://enhuf.molit.go.kr",
+    rate: [1.8, 4.5], note: "특례 금리는 5년 동안이고, 그 뒤 아이를 더 낳으면 연장돼요.",
+    check: (u) => ({ reasons: [[!u.owner, "무주택 세대주"], [u.baby, "2년 안에 아이를 낳았거나 입양(2023년 이후 출생)"], [u.income <= (u.dual ? 20000 : 13000), `부부 합산 소득 ${u.dual ? "2억 (맞벌이)" : "1억 3,000만"} 이하`],
+      [u.asset <= 51100, "순자산 5억 1,100만 원 이하"], [u.price <= 90000, "집값 9억 이하"], [u.small, "전용 85㎡ 이하"]], cap: 40000, ltv: 70 }) },
+  { id: "bogeum", kind: "buy", name: "보금자리론", who: "한국주택금융공사", link: "https://www.hf.go.kr",
+    rate: [4.9, 5.2], note: "만기 내내 금리가 그대로인 고정금리예요. 금리는 매달 바뀌어요(2026년 10월 공시 기준).",
+    check: (u) => {
+      const inc = u.kids >= 2 ? 10000 : u.kids === 1 ? 9000 : u.newlywed ? 8500 : 7000;
+      const cap = u.first ? 42000 : u.kids >= 3 ? 40000 : 36000, ltv = u.first && !u.capital && !u.reg ? 80 : 70;
+      return { reasons: [[true, "무주택 또는 1주택(기존 집 처분 조건)"], [u.income <= inc, `부부 합산 소득 ${won(inc)} 이하`], [u.price <= 60000, "집값 6억 이하"]], cap, ltv };
+    } },
+  { id: "butim", kind: "rent", name: "버팀목 전세대출", who: "주택도시기금", link: "https://enhuf.molit.go.kr",
+    rate: [2.5, 3.5], note: "보증금의 80%까지 빌려줘요.",
+    check: (u) => ({ reasons: [[!u.owner, "무주택 세대주"], [u.income <= 5000, "부부 합산 소득 5,000만 이하"], [u.asset <= 34500, "순자산 3억 4,500만 원 이하"], [u.deposit <= (u.capital ? 30000 : 20000), `보증금 ${u.capital ? "3억(수도권)" : "2억"} 이하`]], cap: u.capital ? 12000 : 8000, ltv: 80 }) },
+  { id: "youth", kind: "rent", name: "청년 전용 버팀목", who: "주택도시기금", link: "https://enhuf.molit.go.kr",
+    rate: [2.2, 3.3], note: "만 25세 미만 단독 세대주는 한도가 1억 2,000만이에요.",
+    check: (u) => ({ reasons: [[!u.owner, "무주택 세대주"], [u.age >= 19 && u.age <= 34, "만 19~34세"], [u.income <= (u.newlywed ? 7500 : 5000), `소득 ${u.newlywed ? "7,500만" : "5,000만"} 이하`], [u.asset <= 34500, "순자산 3억 4,500만 원 이하"], [u.deposit <= 30000, "보증금 3억 이하"]], cap: u.age < 25 ? 12000 : 15000, ltv: 80 }) },
+  { id: "nwRent", kind: "rent", name: "신혼부부 전용 버팀목", who: "주택도시기금", link: "https://enhuf.molit.go.kr",
+    rate: [1.9, 3.3], note: "결혼 7년 이내 또는 3개월 안에 결혼 예정이면 돼요.",
+    check: (u) => ({ reasons: [[!u.owner, "무주택 세대주"], [u.newlywed, "결혼 7년 이내 (또는 결혼 예정)"], [u.income <= 7500, "부부 합산 소득 7,500만 이하"], [u.asset <= 34500, "순자산 3억 4,500만 원 이하"], [u.deposit <= (u.capital ? 40000 : 30000), `보증금 ${u.capital ? "4억(수도권)" : "3억"} 이하`]], cap: u.capital ? 25000 : 16000, ltv: 80 }) },
+  { id: "babyRent", kind: "rent", name: "신생아 특례 버팀목", who: "주택도시기금", link: "https://enhuf.molit.go.kr",
+    rate: [1.3, 4.3], note: "특례 금리는 4년 동안이에요.",
+    check: (u) => ({ reasons: [[!u.owner, "무주택 세대주"], [u.baby, "2년 안에 아이를 낳았거나 입양"], [u.income <= (u.dual ? 20000 : 13000), `소득 ${u.dual ? "2억 (맞벌이)" : "1억 3,000만"} 이하`], [u.asset <= 34500, "순자산 3억 4,500만 원 이하"], [u.deposit <= (u.capital ? 50000 : 40000), `보증금 ${u.capital ? "5억(수도권)" : "4억"} 이하`]], cap: 24000, ltv: 80 }) },
+];
+const polState = { kind: "buy", sgg: "11440", price: 50000, deposit: 25000, income: 6000, asset: 30000, age: 32, newlywed: false, dual: false, kids: 0, baby: false, first: true, owner: false, small: true };
+function annuity(p, r, years) { const i = r / 100 / 12, n = years * 12; return i ? p * i / (1 - Math.pow(1 + i, -n)) : p / n; }
+function renderPolicy(app) {
+  const st = Object.assign(polState, JSON.parse(localStorage.getItem("policy-v1") || "{}"));
+  const regionOpts = ["서울", "경기", "인천"].map(s => `<optgroup label="${s}">` + Object.entries(LATEST.regionNames)
+    .filter(([c]) => sidoOf(c) === s && !["28110", "28140", "28260", "41190", "41590"].includes(c))
+    .sort((a, b) => a[1].localeCompare(b[1], "ko")).map(([c, n]) => `<option value="${c}">${esc(n)}</option>`).join("") + `</optgroup>`).join("");
+  const num = (id, label, val, unit, hint, step = 1) => `<label class="f"><span>${label}</span><span class="inp"><input type="number" id="${id}" value="${val}" step="${step}" min="0"><em>${unit}</em></span>${hint ? `<small>${hint}</small>` : ""}</label>`;
+  const chk = (id, label, on) => `<label class="f chk"><input type="checkbox" id="${id}"${on ? " checked" : ""}> ${label}</label>`;
+  app.innerHTML = `
+    <section class="panel">
+      <div class="glance-hero" style="margin:0 0 6px">${HOUSE_ART}<div><b>정부 정책 대출 찾기</b><p>내 조건을 넣으면 디딤돌·보금자리·버팀목·신생아 특례 중에 받을 수 있는 대출과 대략적인 한도·금리·월 상환액을 보여줘요. 아래에는 고른 지역이 규제지역·토허구역일 때 대출이 어떻게 달라지는지도 정리했어요.</p></div></div>
+    </section>
+    <div class="money">
+      <section class="panel">
+        <div class="seg" id="pKind" style="margin-bottom:14px"><button data-v="buy" class="${st.kind === "buy" ? "on" : ""}">집 살 때 (구입)</button><button data-v="rent" class="${st.kind === "rent" ? "on" : ""}">전세 구할 때</button></div>
+        <div class="form">
+          <label class="f"><span>지역</span><select id="pSgg">${regionOpts}</select><small id="pRegTxt"></small></label>
+          ${st.kind === "buy" ? num("pPrice", "집값", st.price, "만원", "", 1000) : num("pDeposit", "전세 보증금", st.deposit, "만원", "", 1000)}
+          ${num("pIncome", "부부 합산 연소득", st.income, "만원", "세전, 작년 기준", 100)}
+          ${num("pAsset", "순자산", st.asset, "만원", "가진 재산 − 빚 (집·차·예금 등)", 1000)}
+          ${num("pAge", "나이 (만)", st.age, "세", "", 1)}
+          ${num("pKids", "미성년 자녀 수", st.kids, "명", "", 1)}
+          ${chk("pNew", "결혼 7년 이내 (또는 결혼 예정)", st.newlywed)}
+          ${chk("pDual", "맞벌이", st.dual)}
+          ${chk("pBaby", "2년 안에 아이를 낳음·입양", st.baby)}
+          ${chk("pFirst", "생애 처음 집을 삼 (세대원 모두 집을 가진 적 없음)", st.first)}
+          ${chk("pOwner", "지금 집이 있음 (세대 기준)", st.owner)}
+          ${chk("pSmall", "전용 85㎡ 이하", st.small)}
+        </div>
+      </section>
+      <div><section class="panel" id="pResult"></section></div>
+    </div>
+    <section class="panel" id="pReg"></section>
+    <p class="note">${POLICY_AS_OF} 기준으로 은행·기금 상품안내를 모아 정리한 <b>대략적인 값</b>이에요. 정책 대출 조건은 자주 바뀌고 실제 한도는 DTI·신용·담보 심사로 줄 수 있어요. 신청 전 <a href="https://enhuf.molit.go.kr" target="_blank" rel="noopener">주택도시기금(기금e든든)</a>·<a href="https://www.hf.go.kr" target="_blank" rel="noopener">한국주택금융공사</a>에서 꼭 확인하세요. 월 상환액은 금리 범위의 가운데 값으로 계산했어요(구입 30년 원리금균등, 전세는 이자만).</p>`;
+  $("#pSgg").value = st.sgg;
+  const draw = () => {
+    const v = (id) => +($(id)?.value || 0);
+    Object.assign(st, { sgg: $("#pSgg").value, income: v("#pIncome"), asset: v("#pAsset"), age: v("#pAge"), kids: v("#pKids"), newlywed: $("#pNew").checked, dual: $("#pDual").checked,
+      baby: $("#pBaby").checked, first: $("#pFirst").checked, owner: $("#pOwner").checked, small: $("#pSmall").checked });
+    if ($("#pPrice")) st.price = v("#pPrice"); if ($("#pDeposit")) st.deposit = v("#pDeposit");
+    localStorage.setItem("policy-v1", JSON.stringify(st));
+    const today = ymd(new Date()), toheo = regZones("toheo", st.sgg, today).length > 0, reg = REGULATED.has(st.sgg);
+    const u = { ...st, capital: true, reg, toheo };
+    $("#pRegTxt").textContent = [reg ? "규제지역" : "비규제", toheo ? "토지거래허가구역" : ""].filter(Boolean).join(" · ");
+    const base = st.kind === "buy" ? st.price : st.deposit;
+    const rows = POLICY.filter(p => p.kind === st.kind).map(p => { const c = p.check(u); const ok = c.reasons.every(r => r[0]); const amt = Math.min(c.cap, Math.floor(base * c.ltv / 100)); const mid = (p.rate[0] + p.rate[1]) / 2;
+      return { p, c, ok, amt, mid, pay: st.kind === "buy" ? annuity(amt, mid, 30) : amt * mid / 100 / 12 }; }).sort((a, b) => b.ok - a.ok || b.amt - a.amt);
+    const okN = rows.filter(r => r.ok).length;
+    $("#pResult").innerHTML = `<h2>받을 수 있는 대출 <span class="note">${okN}개</span></h2>
+      ${rows.map(({ p, c, ok, amt, mid, pay }) => `<article class="pol${ok ? " ok" : ""}">
+        <div class="row" style="margin:0"><b class="pol-name">${esc(p.name)}</b>${c.label ? `<span class="note">${c.label}</span>` : ""}<span class="spacer"></span><span class="badge ${ok ? "b-ok" : "b-no"}">${ok ? "조건 맞음" : "조건 안 맞음"}</span></div>
+        <div class="pol-nums"><div><span>최대</span><b>${won(amt)}</b><small>상품 한도 ${won(c.cap)} · ${st.kind === "buy" ? "집값" : "보증금"}의 ${c.ltv}%</small></div>
+          <div><span>금리</span><b>${p.rate[0]}~${p.rate[1]}%</b><small>${esc(p.who)}</small></div>
+          <div><span>${st.kind === "buy" ? "월 상환" : "월 이자"}</span><b>${won(Math.round(pay))}</b><small>${mid.toFixed(2)}% 기준</small></div></div>
+        <ul class="pol-why">${c.reasons.map(([y, t]) => `<li class="${y ? "y" : "n"}">${y ? "✓" : "✕"} ${esc(t)}</li>`).join("")}</ul>
+        <p class="note">${esc(p.note)} <a href="${p.link}" target="_blank" rel="noopener">신청·자세히</a></p></article>`).join("")}`;
+    $("#pReg").innerHTML = regLoanHtml(st.sgg, reg, toheo);
+  };
+  draw();
+  app.querySelectorAll("input, select").forEach(el => el.addEventListener("input", draw));
+  $("#pKind").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; st.kind = b.dataset.v; localStorage.setItem("policy-v1", JSON.stringify(st)); renderPolicy(app); };
+}
+// 규제지역·토허구역에 따라 바뀌는 대출 규칙 (계산기와 같은 REG_DATA 사용)
+function regLoanHtml(sgg, reg, toheo) {
+  const name = regionName(sgg), z = regZones("toheo", sgg)[0];
+  const row = (k, a, b, on) => `<tr><td>${k}</td><td class="${on ? "" : "cur"}">${a}</td><td class="${on ? "cur" : ""}">${b}</td></tr>`;
+  return `<h2>${esc(name)}에서는 대출이 이렇게 달라져요</h2>
+    <div class="reg-pills" style="margin:0 0 10px">${reg ? `<span class="reg-pill rp-reg">규제지역</span>` : `<span class="reg-pill rp-reg">비규제지역</span>`}${toheo ? `<span class="reg-pill rp-toheo">토지거래허가구역 · ${z?.to ? z.to.replaceAll("-", ".") + "까지" : ""}</span>` : ""}</div>
+    <div class="tbl-wrap"><table class="reg-cmp"><thead><tr><th></th><th>비규제지역</th><th>규제지역 (지금 ${reg ? "여기" : "아님"})</th></tr></thead><tbody>
+      ${row("은행 주담대 LTV", "70% (생애최초 70%)", "40% (생애최초 70%)", reg)}
+      ${row("수도권 주담대 최대", "6억", "6억, 집값 15억 넘으면 4억 · 25억 넘으면 2억", reg)}
+      ${row("스트레스 DSR 가산", "수도권 3.0%p", "3.0%p", reg)}
+      ${row("1주택자 전세대출 이자", "—", "DSR에 포함 (10·15 대책)", reg)}
+      ${row("정책 대출 생애최초 LTV", "80%까지 가능", "70% (수도권 전체도 70%)", reg)}
+    </tbody></table></div>
+    <h3 style="margin-top:16px">${toheo ? "이곳은 토지거래허가구역이라 추가로" : "토지거래허가구역이라면 추가로"}</h3>
+    <ul class="reg-rules">
+      <li><b>먼저 허가</b>를 받아야 계약할 수 있어요. 구청 허가에 보통 2주 안팎 걸려요.</li>
+      <li><b>2년 실거주 의무</b>가 생겨요. 그래서 <b>전세 낀 집을 사서 세입자 보증금으로 잔금 치르기(갭투자)</b>가 안 돼요. 잔금은 내 돈과 주담대로만 마련해야 해요.</li>
+      <li>주담대를 받으면 <b>6개월 안에 전입</b>해야 해요(수도권·규제지역 공통, 6·27 대책).</li>
+      <li>외국인은 별도 허가제(4개월 안 입주, 2년 거주)가 적용돼요.</li>
+    </ul>
+    <p class="note">규제 정보는 '뉴스 → 규제 지역' 화면과 같은 목록을 써요(${REG_DATA.asOf} 기준). <a href="#/reg">규제 지역 지도 보기</a> · <a href="#/money/${esc(sgg)}">이 지역으로 자금 계산</a></p>`;
+}
+
 async function route() {
   hideTip();
   const h = location.hash.replace(/^#\/?/, "");
@@ -2708,6 +2832,7 @@ async function route() {
     else if (page === "terms") renderTerms(app);
     else if (page === "eras") await renderEras(app);
     else if (page === "reg") await renderReg(app);
+    else if (page === "policy") renderPolicy(app);
     else if (page === "ranking") await renderRanking(app);
     else if (page === "regions") await renderRegions(app, a);
     else if (page === "c") await renderComplex(app, a, b);
