@@ -23,12 +23,13 @@ def get(**q):
         try:
             with urllib.request.urlopen(url, timeout=150) as r:
                 d = json.loads(r.read().decode("utf-8", "replace"))
-            if isinstance(d, dict) and d.get("err"):
-                raise RuntimeError(f"KOSIS err {d.get('err')}: {d.get('errMsg')}")
-            return d
         except Exception as e:
             err = e
             time.sleep(3 * (i + 1))
+            continue
+        if isinstance(d, dict) and d.get("err"):
+            raise RuntimeError(f"KOSIS err {d.get('err')}: {d.get('errMsg')}")
+        return d
     raise err
 
 
@@ -37,7 +38,12 @@ def get_range(months, chunk, **q):
     for i in range(0, len(months), chunk):
         part = months[i:i + chunk]
         t0 = time.time()
-        got = get(startPrdDe=part[0], endPrdDe=part[-1], **q)
+        try:
+            got = get(startPrdDe=part[0], endPrdDe=part[-1], **q)
+        except RuntimeError as e:
+            if "err 30" not in str(e):  # 30 = 그 기간 자료 없음 (아직 공표 전)
+                raise
+            got = []
         rows += got
         print(f"  {q.get('tblId')} {part[0]}~{part[-1]}: {len(got)}줄, {time.time() - t0:.0f}초", flush=True)
         time.sleep(1)
@@ -141,7 +147,7 @@ def buyers(months):
 
 
 def completion(months):
-    rows = get_range(months, 6, orgId="116", tblId="DT_MLTM_5373", itmId="ALL", objL1="ALL", objL2="ALL", objL3="ALL", objL4="ALL", prdSe="M")
+    rows = get_range(months, 1, orgId="116", tblId="DT_MLTM_5373", itmId="ALL", objL1="ALL", objL2="ALL", objL3="ALL", objL4="ALL", prdSe="M")
     best = {}
     for r in rows:
         s = SIDO_FULL.get(r.get("C1_NM", ""))
