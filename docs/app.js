@@ -173,6 +173,7 @@ async function renderHome(app) {
   if (!tracking && homeState.view === "new") homeState.view = "all";
   app.innerHTML = `
     <section id="watchSummary"></section>
+    <div id="newsBrief"></div>
     <section class="cards">
       ${card("오늘 새로 올라온 거래", tracking ? s.newToday.toLocaleString() : "-", tracking ? "어제 이후 새로 신고된 건" : "첫 수집이라 내일부터 집계돼요")}
       ${card("오늘 신고가", s.newHighToday.toLocaleString(), "같은 단지·면적 최고가 경신")}
@@ -207,6 +208,7 @@ async function renderHome(app) {
   $("#fApt").oninput = (e) => { homeState.q = e.target.value.trim(); homeState.shown = 100; renderTable(); };
   $("#more").onclick = () => { homeState.shown += 100; renderTable(); };
   renderWatchSummary($("#watchSummary"));
+  renderNewsBrief($("#newsBrief"));
 }
 
 function card(label, value, hint) {
@@ -875,6 +877,126 @@ async function renderComplex(app, sgg, cid) {
 
 // ------------------------------------------------------------------ 라우터
 
+// ------------------------------------------------------------------ 화면: 뉴스·정책
+const newsState = { cat: "", kind: "", shown: 60 };
+const CAT_ORDER = ["loan", "supply", "rent", "rebuild", "tax", "market"];
+const relTime = (s) => {
+  const d = new Date(s.replace(" ", "T") + ":00+09:00"), mins = (Date.now() - d) / 60000;
+  if (mins < 60) return `${Math.max(1, Math.round(mins))}분 전`;
+  if (mins < 60 * 24) return `${Math.round(mins / 60)}시간 전`;
+  return `${+s.slice(5, 7)}.${+s.slice(8, 10)}`;
+};
+const isFresh = (it, now) => it.firstSeen && (now - new Date(it.firstSeen.replace(" ", "T") + ":00+09:00")) < 24 * 3600e3;
+
+function newsItem(it, N, now) {
+  return `<div class="news-item">
+    <span class="cat-chip c-${it.cat}">${esc(N.categories[it.cat] || "시장")}</span>
+    <div class="news-main">
+      <a href="${esc(it.link)}" target="_blank" rel="noopener">${esc(it.title)}</a>
+      ${isFresh(it, now) ? `<span class="badge b-new">새 소식</span>` : ""}
+      <div class="news-src">${it.kind === "gov" ? `<span class="gov">정부 발표</span> · ` : ""}${esc(it.source || "")} · ${relTime(it.date)}</div>
+    </div></div>`;
+}
+
+function indicatorCards(N) {
+  const I = N.indicators || {};
+  const one = (id, label) => {
+    const s = I[id]; if (!s || !s.points.length) return card(label, "-", "아직 받지 못했어요");
+    const p = s.points, last = p[p.length - 1], prev = p.length > 1 ? p[p.length - 2] : null;
+    const yearAgo = p.find(x => +x[0] === +last[0] - 100);
+    const d = prev ? last[1] - prev[1] : null, dy = yearAgo ? last[1] - yearAgo[1] : null;
+    const chg = (v, l) => v == null ? "" : `${l} ${Math.abs(v) < 0.005 ? "변동 없음" : `<span class="${v > 0 ? "up" : "down"}">${v > 0 ? "+" : ""}${v.toFixed(2)}%p</span>`}`;
+    return card(label, last[1].toFixed(2) + "%", `${last[0].slice(0, 4)}년 ${+last[0].slice(4)}월 · ${[chg(d, "전월"), chg(dy, "1년 전보다")].filter(Boolean).join(" · ")}`);
+  };
+  return one("base", "한국은행 기준금리") + one("mortgage", "주담대 금리 (은행 신규)");
+}
+
+async function renderNews(app) {
+  const N = await load("news.json").catch(() => null);
+  if (!N) { app.innerHTML = `<section class="panel"><div class="empty">아직 뉴스를 받지 못했어요. 다음 자동 실행 뒤에 보여요.</div></section>`; return; }
+  const now = new Date(), weekAgo = ymd(new Date(now - 7 * 864e5));
+  const week = N.items.filter(i => i.date.slice(0, 10) >= weekAgo);
+  const gov = N.items.filter(i => i.kind === "gov").slice(0, 8);
+  const counts = Object.fromEntries(CAT_ORDER.map(c => [c, week.filter(i => i.cat === c).length]));
+  const maxC = Math.max(1, ...Object.values(counts));
+  const I = N.indicators || {};
+  const hasRates = I.base?.points?.length || I.mortgage?.points?.length;
+
+  app.innerHTML = `
+    <section class="cards">
+      ${indicatorCards(N)}
+      ${card("이번 주 정책 발표", week.filter(i => i.kind === "gov").length + "건", "국토부·금융위·기재부 보도자료")}
+      ${card("오늘 새 소식", N.items.filter(i => isFresh(i, now)).length + "건", `${N.updatedAt} 기준`)}
+    </section>
+    <div class="news-top">
+      <section class="panel">
+        <h2>금리 추이 <span class="tag">통계값</span></h2>
+        <div id="rateChart"></div>
+        <p class="note">월평균 기준. 주담대 금리는 예금은행이 그 달 새로 내준 주택담보대출의 가중평균이에요. 출처: 한국은행 경제통계시스템(ECOS)${N.ecosSample ? " · 체험용 키라 최근 몇 달만 보여요" : ""}</p>
+      </section>
+      <section class="panel">
+        <h2>이번 주 많이 나온 주제</h2>
+        <div class="bars">${CAT_ORDER.map(c => `<div class="bar-row link" data-cat="${c}"><span>${esc(N.categories[c])}</span><div><div class="bar" style="width:${counts[c] / maxC * 100}%"></div></div><span class="num">${counts[c]}건</span></div>`).join("")}</div>
+        <p class="note">최근 7일 기사·보도자료 제목을 주제어로 나눈 개수예요. 누르면 그 주제만 보여요.</p>
+      </section>
+    </div>
+    <section class="panel">
+      <h2>최근 정부 발표</h2>
+      ${gov.length ? gov.map(it => newsItem(it, N, now)).join("") : `<div class="empty">최근 30일 안에 관련 보도자료가 없어요</div>`}
+    </section>
+    <section class="panel">
+      <h2>뉴스·정책 모아보기</h2>
+      <div class="row">
+        <div class="seg" id="catTabs">${["", ...CAT_ORDER].map(c => `<button class="tab${c === newsState.cat ? " on" : ""}" data-v="${c}">${c ? esc(N.categories[c]) : "전체"}</button>`).join("")}</div>
+        <div class="seg" id="kindTabs">${[["", "모두"], ["gov", "정부 발표"], ["news", "언론 기사"]].map(([v, l]) => `<button class="tab${v === newsState.kind ? " on" : ""}" data-v="${v}">${l}</button>`).join("")}</div>
+      </div>
+      <div id="newsList"></div>
+      <button class="btn" id="newsMore" hidden style="margin-top:12px">더 보기</button>
+      <p class="note">제목과 링크만 모아요. 기사 내용은 각 언론사·정책브리핑 원문에서 확인하세요. 매일 아침 알림으로 오는 부동산 브리핑은 이 목록을 사람이 읽듯 요약한 것이고, 여기는 원문 목록이에요.<br>
+      출처: 정책브리핑(korea.kr) 부처별 보도자료, Google 뉴스 검색 · ${N.updatedAt} 수집 (하루 두 번: 오전 6시 30분, 오후 6시)</p>
+    </section>`;
+
+  if (hasRates) {
+    const yms = [...new Set([...(I.base?.points || []), ...(I.mortgage?.points || [])].map(p => p[0]))].sort();
+    const val = (id) => { const m = Object.fromEntries(I[id]?.points || []); return yms.map(ym => m[ym] ?? null); };
+    const series = [["base", "기준금리", SERIES[0]], ["mortgage", "주담대", SERIES[1]]].filter(([id]) => I[id]).map(([id, name, color]) => ({ name, color, values: val(id) }));
+    lineChart($("#rateChart"), { xs: yms, series, height: 220, connectGaps: true, label: "금리 추이",
+      yFmt: (v) => v.toFixed(1) + "%", tipRows: (i) => series.map(s => s.values[i] == null ? "" : `<div><span class="k" style="background:${s.color}"></span>${s.name} ${s.values[i].toFixed(2)}%</div>`).join("") });
+  } else $("#rateChart").innerHTML = `<div class="empty">금리 자료를 아직 받지 못했어요</div>`;
+
+  const draw = () => {
+    const list = N.items.filter(i => (!newsState.cat || i.cat === newsState.cat) && (!newsState.kind || i.kind === newsState.kind));
+    let html = "", day = "";
+    for (const it of list.slice(0, newsState.shown)) {
+      const d = it.date.slice(0, 10);
+      if (d !== day) { day = d; const dt = new Date(d + "T00:00:00"); html += `<div class="news-day">${+d.slice(5, 7)}월 ${+d.slice(8, 10)}일 ${"일월화수목금토"[dt.getDay()]}요일</div>`; }
+      html += newsItem(it, N, now);
+    }
+    $("#newsList").innerHTML = html || `<div class="empty">해당하는 소식이 없어요</div>`;
+    $("#newsMore").hidden = list.length <= newsState.shown;
+  };
+  draw();
+  const segSel = (id, key) => { $(id).onclick = (e) => { const b = e.target.closest("button"); if (!b) return; newsState[key] = b.dataset.v; newsState.shown = 60; $(id).querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === b)); draw(); }; };
+  segSel("#catTabs", "cat"); segSel("#kindTabs", "kind");
+  $("#newsMore").onclick = () => { newsState.shown += 60; draw(); };
+  app.querySelectorAll("[data-cat]").forEach(el => el.onclick = () => {
+    newsState.cat = el.dataset.cat; newsState.shown = 60;
+    $("#catTabs").querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x.dataset.v === newsState.cat));
+    draw(); $("#catTabs").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+}
+
+async function renderNewsBrief(el) { // 홈 화면 위쪽에 정책 발표 몇 개
+  const N = await load("news.json").catch(() => null);
+  if (!N) return;
+  const now = new Date(), gov = N.items.filter(i => i.kind === "gov").slice(0, 3);
+  const I = N.indicators || {}, last = (id) => I[id]?.points?.at(-1);
+  const rates = [["base", "기준금리"], ["mortgage", "주담대"]].filter(([id]) => last(id)).map(([id, l]) => `${l} <b>${last(id)[1].toFixed(2)}%</b>`).join(" · ");
+  if (!gov.length && !rates) return;
+  el.innerHTML = `<section class="panel"><div class="row" style="margin-bottom:6px"><h2 style="margin:0">최근 정책·금리</h2><span class="spacer"></span>${rates ? `<span class="note">${rates} (${last("base")?.[0].slice(0, 4)}.${last("base")?.[0].slice(4)})</span>` : ""}<a class="btn" href="#/news">뉴스·정책 더 보기</a></div>
+    ${gov.map(it => newsItem(it, N, now)).join("")}</section>`;
+}
+
 async function route() {
   hideTip();
   const h = location.hash.replace(/^#\/?/, "");
@@ -884,6 +1006,7 @@ async function route() {
   try {
     if (page === "watch") await renderWatch(app);
     else if (page === "apply") await renderApply(app);
+    else if (page === "news") await renderNews(app);
     else if (page === "ranking") await renderRanking(app);
     else if (page === "regions") await renderRegions(app, a);
     else if (page === "c") await renderComplex(app, a, b);

@@ -24,10 +24,12 @@ UA = {"User-Agent": "Mozilla/5.0 (realestate-dashboard; GitHub Actions)"}
 KEEP_DAYS = 30
 
 # 정부 보도자료 RSS. 국토부 것은 모두, 금융위·기재부 것은 부동산·대출 관련만 남겨요.
+# (이름, 시도할 주소들) — 앞에서부터 처음 되는 주소 하나만 써요. 모두 부동산·대출 관련 제목만 남겨요.
 GOV_FEEDS = [
-    ("국토교통부", ["https://www.korea.kr/rss/dept_molit.xml"], False),
-    ("금융위원회", ["https://www.korea.kr/rss/dept_fsc.xml"], True),
-    ("기획재정부", ["https://www.korea.kr/rss/dept_moef.xml"], True),
+    ("국토교통부", ["https://www.molit.go.kr/dev/board/board_rss.jsp?rss_id=NEWS",
+                "http://www.molit.go.kr/dev/board/board_rss.jsp?rss_id=NEWS"]),
+    ("금융위원회", ["https://www.fsc.go.kr/about/fsc_bbs_rss/?fid=0111"]),
+    ("정책브리핑", ["https://www.korea.kr/rss/pressrelease.xml", "https://www.korea.kr/rss/policy.xml"]),
 ]
 NEWS_QUERIES = ["수도권 아파트", "부동산 대책", "주택담보대출", "아파트 청약", "전세 시장", "재건축 재개발"]
 
@@ -90,22 +92,27 @@ def parse_rss(raw):
             "link": (it.findtext("link") or "").strip(),
             "date": to_kst(it.findtext("pubDate") or it.findtext("{http://purl.org/dc/elements/1.1/}date") or ""),
             "source": clean(it.findtext("source")),
+            "author": clean(it.findtext("author") or it.findtext("{http://purl.org/dc/elements/1.1/}creator")
+                            or it.findtext("category")),
         }
 
 
 def collect_gov(log):
     out = []
-    for dept, urls, need_filter in GOV_FEEDS:
+    for dept, urls in GOV_FEEDS:
         for url in urls:
             try:
                 items = list(parse_rss(get(url)))
             except Exception as e:  # noqa: BLE001
-                log.append(f"{dept} 보도자료 실패: {e}")
+                log.append(f"{dept} 보도자료 실패 ({url}): {e}")
                 continue
-            kept = [i for i in items if not need_filter or RELEVANT.search(i["title"])]
-            log.append(f"{dept} 보도자료 {len(items)}건 중 {len(kept)}건")
+            kept = [i for i in items if RELEVANT.search(i["title"])]
+            log.append(f"{dept} 보도자료 {len(items)}건 중 {len(kept)}건 ({url})")
+            if items:
+                log.append(f"  예: {items[0]['title'][:40]} / {items[0]['date']} / {items[0]['author']}")
             for i in kept:
-                out.append({**i, "kind": "gov", "source": dept, "cat": category(i["title"])})
+                src = dept if dept != "정책브리핑" else (i["author"] or dept)
+                out.append({**i, "kind": "gov", "source": src, "cat": category(i["title"])})
             break
     return out
 
@@ -185,7 +192,8 @@ def main():
             continue
         seen.add(k)
         prev = next((o for o in old.get("items", []) if norm(o["title"]) == k), None)
-        it["firstSeen"] = (prev or {}).get("firstSeen") or now.strftime("%Y-%m-%d %H:%M")
+        # 첫 실행 때는 모두 '새 소식'이 되지 않게 기사 시각을 그대로 써요
+        it["firstSeen"] = (prev or {}).get("firstSeen") or (now.strftime("%Y-%m-%d %H:%M") if old else it["date"])
         items.append(it)
     items.sort(key=lambda i: i["date"], reverse=True)
     items = [i for i in items if i["kind"] == "gov"] + [i for i in items if i["kind"] == "news"][:300]
