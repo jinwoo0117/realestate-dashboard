@@ -137,7 +137,7 @@ function lineChart(el, opts) {
   for (const t of ticks) svg += `<line class="gridline" x1="${m.l}" x2="${m.l + iw}" y1="${Y(t)}" y2="${Y(t)}"/><text x="${m.l - 8}" y="${Y(t) + 4}" text-anchor="end">${opts.yFmt(t)}</text>`;
   const every = Math.max(1, Math.ceil(n / (iw / 56)));
   opts.xs.forEach((ym, i) => {
-    const jan = ym.endsWith("01");
+    const jan = ym.endsWith("01") && (!opts.yearStep || +ym.slice(0, 4) % opts.yearStep === 0);
     if ((n > 24 ? jan : i % every === 0) || i === n - 1) svg += `<text x="${X(i)}" y="${H - 6}" text-anchor="middle">${n > 24 && jan ? ym.slice(0, 4) : ymLabel(ym)}</text>`;
   });
   svg += `<line class="baseline" x1="${m.l}" x2="${m.l + iw}" y1="${m.t + ih}" y2="${m.t + ih}"/></g>`;
@@ -1874,8 +1874,8 @@ const NAV_GROUPS = {
   home: [["home", "#/", "홈"], ["watch", "#/watch", "관심 목록"], ["guide", "#/guide", "기준 안내"]],
   market: [["trades", "#/trades", "실거래"], ["regions", "#/regions", "지역 지도"], ["map", "#/map", "단지 지도"], ["explore", "#/explore", "지역 탐색"], ["top", "#/top", "랭킹"], ["ranking", "#/ranking", "고점 대비 하락"]],
   apply: [["apply", "#/apply", "청약 일정·경쟁률"]],
-  mine: [["money", "#/money", "자금·대출 계산"], ["rent", "#/rent", "전월세 갱신"], ["schools", "#/schools", "학교"]],
-  news: [["news", "#/news", "뉴스·정책"]],
+  mine: [["money", "#/money", "자금·대출 계산"], ["rent", "#/rent", "전월세 갱신"], ["schools", "#/schools", "학교"], ["terms", "#/terms", "용어 사전"]],
+  news: [["news", "#/news", "뉴스·정책"], ["eras", "#/eras", "정권별 집값"]],
 };
 const PAGE_GROUP = Object.fromEntries(Object.entries(NAV_GROUPS).flatMap(([g, items]) => items.map(([p]) => [p, g])));
 PAGE_GROUP.c = "market";
@@ -1957,6 +1957,264 @@ function renderGlance(el) {
     ${mixDonuts(T, "최근 30일")}`;
 }
 
+// ------------------------------------------------------------------ 부동산 용어 사전 (쉬운 설명 + 숫자 예시)
+// 숫자 예시는 이해를 돕는 가상 계산이에요. 규정 숫자는 2026-12-19 기준이고 바뀔 수 있어요.
+const TERMS = [
+  // 대출
+  ["대출", "LTV", "주택담보인정비율", "집값에서 대출을 최대 몇 %까지 받을 수 있는지 정한 비율이에요. 집을 담보로 잡을 때 '집값 대비 대출 한도'라고 보면 돼요.",
+    "10억 아파트, LTV 40%면 대출은 최대 4억이에요. 나머지 6억은 내 돈(자기자본)이 있어야 해요. 같은 집이 비규제지역이라 LTV 70%면 7억까지 가능해요. 다만 수도권은 주담대 한도 6억 같은 별도 상한이 함께 걸려요."],
+  ["대출", "DTI", "총부채상환비율", "1년 소득 중 '주택담보대출 원리금 + 다른 대출 이자'가 몇 %인지 보는 비율이에요. 소득에 비해 갚을 돈이 너무 많지 않은지 확인해요.",
+    "연봉 6천만 원, DTI 40%면 1년에 주담대 원리금+다른 대출 이자로 2,400만 원(한 달 200만 원)까지만 허용돼요."],
+  ["대출", "DSR", "총부채원리금상환비율", "DTI보다 엄격한 기준이에요. 주담대뿐 아니라 신용대출·자동차 할부 등 모든 대출의 '원금+이자'를 합쳐 연소득으로 나눠요. 은행은 보통 40%까지예요.",
+    "연봉 6천만 원 × 40% = 1년에 2,400만 원까지 갚을 수 있어요. 이미 신용대출로 1년에 600만 원을 갚고 있다면 주담대로 쓸 수 있는 건 1,800만 원(한 달 150만 원)이에요. 금리 4.5%·30년이면 약 3억까지 빌릴 수 있어요."],
+  ["대출", "스트레스 DSR", "", "앞으로 금리가 오를 수 있다고 가정하고, 실제 금리에 '가산 금리'를 더해서 DSR을 계산하는 방식이에요. 그래서 빌릴 수 있는 돈이 줄어들어요.",
+    "실제 금리 4.5%에 스트레스 금리 3%p를 더하면 7.5%로 계산해요. 같은 연봉 6천만 원이라도 한도가 약 3억 → 약 2억 1천만 원으로 줄어요. (가산 폭은 지역·시기마다 달라요)"],
+  ["대출", "원리금균등 / 원금균등", "", "원리금균등은 매달 내는 돈(원금+이자)이 똑같아요. 원금균등은 매달 갚는 원금이 같아서 처음엔 많이 내고 갈수록 줄어요. 전체 이자는 원금균등이 더 적어요.",
+    "3억을 4.5%, 30년으로 빌리면 원리금균등은 매달 약 152만 원으로 같아요. 원금균등은 첫 달 약 196만 원에서 시작해 마지막 달엔 약 84만 원이에요."],
+  ["대출", "주담대", "주택담보대출", "산 집을 담보로 은행에서 빌리는 돈이에요. 못 갚으면 은행이 집을 팔아 돈을 가져갈 수 있어요.",
+    "9억 집을 사면서 4억을 주담대로 빌리면, 집 등기부에 은행이 '근저당'을 설정해요(보통 대출금의 120%인 4억 8천만 원)."],
+  ["대출", "중도상환수수료", "", "약속한 기간보다 일찍 대출을 갚을 때 내는 수수료예요. 보통 3년 안에 갚으면 내고, 시간이 지날수록 줄어요.",
+    "1억을 일찍 갚고 수수료율이 1.2%, 남은 기간 비율이 절반이면 1억 × 1.2% × 0.5 = 60만 원이에요."],
+  // 세금
+  ["세금", "취득세", "", "집을 살 때 한 번 내는 세금이에요. 1주택이면 6억 이하 1%, 9억 초과 3%, 그 사이는 가격에 따라 조금씩 올라가요. 지방교육세·농어촌특별세가 붙어요.",
+    "7억 집(1주택, 85㎡ 이하): 세율 = 7억 × 2/3억 − 3 = 약 1.67% → 취득세 약 1,167만 원 + 지방교육세 약 117만 원 = 약 1,283만 원. 자금 계산기에서 바로 계산돼요."],
+  ["세금", "재산세", "", "매년 6월 1일에 집을 가진 사람이 내는 세금이에요. 7월·9월에 나눠 내요. 공시가격을 기준으로 계산해요.",
+    "공시가격 6억 집(1주택)이면 1년에 대략 80~100만 원 안팎이에요. 정확한 금액은 위택스에서 조회할 수 있어요."],
+  ["세금", "종합부동산세", "종부세", "가진 집들의 공시가격 합이 일정 금액을 넘으면 추가로 내는 세금이에요. 1세대 1주택은 공시가격 12억까지는 안 내요.",
+    "1주택자 공시가격 10억 → 종부세 없음. 공시가격 15억 → 12억을 넘는 3억 부분에 대해 내요(나이·보유 기간에 따라 깎아줘요)."],
+  ["세금", "양도소득세", "양도세", "집을 팔아 남은 이익(판 값 − 산 값 − 비용)에 매기는 세금이에요. 1세대 1주택을 2년 이상 가졌으면(규제지역에서 샀다면 2년 거주도) 12억까지는 세금이 없어요.",
+    "5억에 사서 9억에 팔았고 1세대 1주택 요건을 채웠다면 양도세 0원이에요. 같은 집이 2주택 중 하나라면 이익 4억에 세금이 붙어요."],
+  // 청약
+  ["청약", "청약 가점제", "", "점수가 높은 순서로 당첨자를 뽑는 방식이에요. 만점은 84점: 무주택기간 32점 + 부양가족 35점 + 청약통장 가입기간 17점.",
+    "무주택 10년(22점) + 부양가족 2명(15점) + 통장 12년(14점) = 51점. 서울 인기 단지는 60~70점대가 많이 나와요. 청약 탭의 '내 가점 계산기'로 계산해 보세요."],
+  ["청약", "추첨제", "", "점수와 상관없이 무작위로 당첨자를 뽑아요. 전용 85㎡ 초과나 일부 물량은 추첨 비율이 높아요. 가점이 낮은 1~2인 가구에 기회가 돼요.",
+    "어떤 단지 84㎡ 100가구 중 추첨이 40%면 40가구는 점수 없이 추첨으로 뽑아요(무주택자 우선 배정이 있는 경우가 많아요)."],
+  ["청약", "특별공급", "특공", "신혼부부·생애최초·다자녀·노부모부양·신생아 가구 등에게 따로 떼어 놓은 물량이에요. 일반공급보다 먼저 신청해요. 평생 한 번만 당첨될 수 있어요.",
+    "1,000가구 중 400가구가 특별공급이면, 신혼부부는 일반 가점 경쟁 없이 신혼부부끼리(소득·자녀 수 기준) 경쟁해요."],
+  ["청약", "1순위", "", "청약통장 가입 기간·납입 횟수(또는 예치금) 같은 조건을 채운 사람이에요. 1순위에서 다 차면 2순위까지 기회가 오지 않아요.",
+    "수도권 민영주택이라면 보통 통장 가입 1년 + 지역별 예치금(서울 85㎡ 이하 300만 원)이 기준이에요. 투기과열지구는 2년이에요."],
+  ["청약", "무순위 청약", "줍줍", "당첨자가 계약을 안 해서 남은 집을 다시 뽑는 거예요. 조건이 거의 없어 경쟁률이 아주 높을 때가 많아요.",
+    "10가구가 남았는데 5만 명이 신청하면 경쟁률은 5,000 대 1이에요. 청약 탭에서 '무순위·잔여'로 따로 볼 수 있어요."],
+  ["청약", "분양가상한제", "", "새 아파트 분양 가격이 너무 비싸지지 않도록 '땅값 + 지어진 비용' 이상으로 받지 못하게 하는 제도예요. 대신 전매제한·실거주 의무가 붙을 수 있어요.",
+    "주변 시세가 15억인데 분양가가 11억이면 '시세 차익' 기대 때문에 경쟁률이 높아져요."],
+  ["청약", "전매제한", "", "분양받은 집을 일정 기간 다른 사람에게 팔지 못하게 하는 규정이에요.",
+    "전매제한 3년이면 당첨일로부터 3년 동안은 분양권이나 집을 팔 수 없어요."],
+  // 시장
+  ["시장", "실거래가", "", "실제로 계약한 금액이에요. 계약 후 30일 안에 신고해서 국토교통부가 공개해요. 이 대시보드의 '거래가'가 모두 실거래가예요.",
+    "같은 단지 84㎡가 12월 3일 10억 2천에 계약됐다면, 늦어도 1월 초에는 공개돼요. 그래서 최근 한 달 거래량은 나중에 더 늘어나요."],
+  ["시장", "호가", "", "집주인이 '이 가격에 팔겠다'고 내놓은 가격이에요. 실제 거래가가 아니라서 실거래가와 차이가 날 수 있어요.",
+    "호가 11억으로 나온 집이 실제로는 10억 5천에 거래되기도 해요."],
+  ["시장", "신고가", "", "같은 단지·같은 면적에서 지금까지 가장 비싼 거래 기록을 깬 거래예요. 이 대시보드는 보관한 60개월 안에서 비교해요.",
+    "84㎡ 최고 거래가 9억 8천이었는데 10억 1천에 거래되면 신고가예요."],
+  ["시장", "해제 거래", "", "신고까지 했다가 나중에 계약이 취소된 거래예요. 신고가로 올라왔다가 취소되는 경우도 있어서 꼭 같이 봐야 해요.",
+    "11월 5일 12억 신고 → 11월 20일 '해제'로 바뀌면 그 12억 거래는 없던 일이 돼요."],
+  ["시장", "전세가율", "", "매매가 대비 전세가의 비율이에요. 높을수록 집값과 전세값 차이가 작다는 뜻이에요.",
+    "매매 10억, 전세 6억 → 전세가율 60%. 전세가율이 80%를 넘으면 집값이 조금만 내려도 전세금을 돌려받기 어려워질 수 있어요(깡통전세 위험)."],
+  ["시장", "전세갭 / 갭투자", "", "매매가와 전세가의 차이(갭)예요. 갭투자는 전세를 끼고 그 차이만큼의 돈으로 집을 사는 방식이에요.",
+    "매매 8억, 전세 6억 → 갭 2억. 2억(+세금·비용)만 있으면 살 수 있지만, 전세 가격이 떨어지면 돌려줄 돈이 부족해질 수 있어요."],
+  ["시장", "깡통전세", "", "집값이 전세금보다 낮아지거나 비슷해져서, 집을 팔아도 전세금을 다 돌려받기 어려운 집이에요.",
+    "전세 3억에 살고 있는데 집값이 2억 8천으로 떨어지면 깡통전세예요. 전세보증보험으로 대비할 수 있어요."],
+  ["시장", "전용면적 / 공급면적", "", "전용면적은 현관 안쪽, 우리 집만 쓰는 공간이에요. 공급면적은 전용에 계단·복도 같은 공용 부분을 더한 거예요. 실거래가는 전용면적으로 표시돼요.",
+    "흔히 말하는 '34평'은 공급면적 약 112㎡이고, 전용면적은 84㎡(약 25평)예요."],
+  ["시장", "규제지역", "투기과열지구·조정대상지역", "집값이 많이 오르는 곳을 정부가 지정해서 대출(LTV)·세금·청약 규칙을 더 엄격하게 하는 지역이에요. 2026-12-19 기준 서울 전역과 경기 15곳이에요.",
+    "같은 9억 집이라도 규제지역이면 LTV 40%(3억 6천), 비규제지역이면 70%(6억 상한 적용)로 대출 한도가 크게 달라요. 자금 계산기가 자동으로 반영해요."],
+  ["시장", "토지거래허가구역", "", "이 구역에서 일정 면적 이상의 집·땅을 사려면 구청 허가를 받아야 해요. 보통 실제로 들어가 살아야 하고 전세를 끼고 사기(갭투자) 어려워요.",
+    "허가구역 아파트를 사면 일정 기간(보통 2년) 직접 살아야 해서, 전세를 놓고 나중에 들어가는 계획은 안 돼요."],
+  ["시장", "미분양 / 준공 후 미분양", "", "분양했는데 팔리지 않은 집이에요. 다 지었는데도 안 팔린 집은 '준공 후 미분양'(악성 미분양)이라고 해요. 많으면 그 지역 공급이 넘친다는 신호일 수 있어요.",
+    "어느 시의 미분양이 1년 사이 200호 → 1,500호로 늘었다면 수요보다 공급이 많아졌을 가능성이 커요. 지역 탐색 → 지역 수급에서 볼 수 있어요."],
+  ["시장", "재건축 / 재개발", "", "재건축은 오래된 아파트를 허물고 새로 짓는 거예요. 재개발은 낡은 주택가 전체(도로·기반시설 포함)를 새로 정비하는 거예요.",
+    "1980년대 지은 아파트가 안전진단 → 조합 설립 → 사업시행인가 → 관리처분 → 이주·철거 → 착공 순서로 진행되고, 보통 10년 넘게 걸려요."],
+  // 임대차
+  ["임대차", "계약갱신청구권", "", "전·월세 세입자가 한 번 더(2년) 계약을 연장해 달라고 요구할 수 있는 권리예요. 집주인이 직접 들어가 사는 경우 등이 아니면 거절할 수 없어요.",
+    "2024년 12월에 2년 전세 계약 → 2026년 12월 끝날 때 갱신청구권을 쓰면 2028년 12월까지 살 수 있어요."],
+  ["임대차", "전월세 상한 5%", "", "계약을 갱신할 때 보증금이나 월세를 5%까지만 올릴 수 있어요.",
+    "전세 4억이면 갱신 때 최대 4억 2천만 원까지만 올릴 수 있어요. '내 집 마련 → 전월세 갱신'에서 계산돼요."],
+  ["임대차", "전월세 전환율", "", "전세 보증금 일부를 월세로 바꿀 때 쓰는 비율이에요. 법정 상한은 '기준금리 + 2%p'(최대 10%)예요.",
+    "기준금리 3.25%면 상한 5.25%. 보증금 1억을 월세로 돌리면 1억 × 5.25% ÷ 12 = 월 약 43만 7천 원이 상한이에요."],
+  ["임대차", "확정일자 · 전입신고", "대항력", "이사하면 전입신고와 확정일자를 받아야 집이 경매로 넘어가도 내 보증금을 먼저 돌려받을 수 있는 순서(우선변제권)가 생겨요.",
+    "이사 당일 주민센터(또는 정부24)에서 전입신고 + 확정일자 → 다음 날 0시부터 효력이 생겨요."],
+  ["임대차", "전세보증보험", "", "집주인이 전세금을 못 돌려줄 때 보증기관(HUG 등)이 대신 돌려주는 보험이에요.",
+    "전세 3억, 보증료율 연 0.1~0.2%대면 2년에 약 60~120만 원 정도예요. 깡통전세 위험이 있으면 꼭 알아보세요."],
+];
+const termState = { q: "", cat: "" };
+function renderTerms(app) {
+  const st = termState, cats = [...new Set(TERMS.map(t => t[0]))];
+  app.innerHTML = `
+    <section class="panel">
+      <div class="glance-hero" style="margin:0 0 12px">${HOUSE_ART}<div><b>부동산 용어 사전</b><p>어려운 말을 쉬운 설명과 숫자 예시로 풀었어요. 숫자 예시는 이해를 돕는 가상 계산이고, 제도 숫자는 ${RULES_AS_OF} 기준이라 바뀔 수 있어요.</p></div></div>
+      <div class="row"><input type="search" id="tq" placeholder="예: DSR, 전세가율, 가점" value="${esc(st.q)}" style="flex:1;min-width:200px">
+        <div class="seg" id="tcat">${[["", "전체"]].concat(cats.map(c => [c, c])).map(([v, l]) => `<button class="${v === st.cat ? "on" : ""}" data-v="${v}">${l}</button>`).join("")}</div></div>
+    </section>
+    <div id="tlist" class="terms"></div>`;
+  const draw = () => {
+    const q = st.q.toLowerCase().replace(/\s/g, "");
+    const L = TERMS.filter(t => (!st.cat || t[0] === st.cat) && (!q || (t[1] + t[2] + t[3] + t[4]).toLowerCase().replace(/\s/g, "").includes(q)));
+    $("#tlist").innerHTML = L.length ? L.map(([c, name, alias, desc, ex]) => `
+      <article class="panel term"><div class="row" style="margin:0 0 6px"><h2 style="margin:0">${esc(name)}</h2>${alias ? `<span class="note">${esc(alias)}</span>` : ""}<span class="spacer"></span><span class="badge">${esc(c)}</span></div>
+        <p>${esc(desc)}</p><div class="term-ex"><b>예시</b> ${esc(ex)}</div></article>`).join("")
+      : `<section class="panel"><div class="empty">'${esc(st.q)}'에 맞는 용어가 없어요</div></section>`;
+  };
+  draw();
+  $("#tq").oninput = (e) => { st.q = e.target.value.trim(); draw(); };
+  $("#tcat").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; st.cat = b.dataset.v; $("#tcat").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); draw(); };
+}
+
+
+// ------------------------------------------------------------------ 화면: 정권별 집값 (사실과 해석을 나눠서)
+// 지수는 한국은행 ECOS에 실린 KB 주택매매가격지수(월별, 2022년 1월=100). 정책 연표는 정부 발표 기준 사실만 적고,
+// '흔히 꼽는 원인'은 해석이라 따로 표시해요. 성향은 소속 정당 계열을 기준으로 단순하게 나눈 거예요.
+const LEAN_COLOR = { "보수": "var(--cat-3)", "진보": "var(--cat-4)", "대행": "var(--cat-0)" };
+const LEAN_LABEL = { "보수": "보수 계열", "진보": "진보 계열", "대행": "권한대행" };
+const ERAS = [
+  { id: "jdh", name: "전두환", s: "198009", e: "198802", party: "민주정의당", lean: "보수", short: true,
+    policies: [["1980.9", "취임 (그래프는 KB 지수가 시작하는 1986년 1월부터 보여요)"]],
+    facts: ["1986~88년 저유가·저금리·달러 약세가 겹친 '3저 호황'으로 경기가 좋았어요.", "1988년 서울 올림픽을 앞두고 돈이 많이 풀렸어요."],
+    view: "경기 호황과 늘어난 소득이 집값 상승의 바탕이 됐다는 평가가 많아요." },
+  { id: "rtw", name: "노태우", s: "198802", e: "199302", party: "민주정의당 → 민주자유당", lean: "보수",
+    policies: [["1989.4", "주택 200만 호 건설 계획 · 분당·일산 등 1기 신도시 발표"], ["1989.12", "토지공개념 3법 (택지소유상한제·토지초과이득세·개발이익환수제)"], ["1990.5", "5·8 조치: 대기업 비업무용 부동산 매각 지시"]],
+    facts: ["1988~1990년 서울 아파트값이 짧은 기간에 크게 올랐어요.", "1991년부터 1기 신도시 입주가 시작돼 새 집이 한꺼번에 늘었어요."],
+    view: "초반 급등은 3저 호황의 돈과 주택 부족 때문, 후반 안정은 대규모 공급(200만 호)이 시장에 풀린 효과로 보는 시각이 많아요." },
+  { id: "kys", name: "김영삼", s: "199302", e: "199802", party: "민주자유당 → 신한국당", lean: "보수",
+    policies: [["1993.8", "금융실명제 (긴급명령)"], ["1995.7", "부동산실명제 시행: 남의 이름으로 부동산을 사는 것 금지"], ["1997.11", "외환위기, IMF 구제금융 신청"]],
+    facts: ["1기 신도시 입주가 이어지며 집값이 오랫동안 크게 오르지 않았어요.", "임기 말 외환위기로 금리가 급등하고 기업이 연쇄 부도났어요."],
+    view: "공급이 충분했던 데다 실명제로 투기 자금이 숨기 어려워져 안정됐다는 평가가 일반적이에요." },
+  { id: "kdj", name: "김대중", s: "199802", e: "200302", party: "새정치국민회의 → 새천년민주당", lean: "진보",
+    policies: [["1998", "외환위기 극복을 위한 부동산 경기 부양 시작"], ["1998~99", "분양가 자율화 · 분양권 전매 허용 · 청약 자격 완화"], ["1998~2001", "신축 주택 양도세 한시 면제 · 취득세 감면"], ["2002", "투기과열지구 다시 지정 등 규제로 방향 전환"]],
+    facts: ["1998년 외환위기 직후 집값이 크게 떨어졌어요.", "2000년대 초 금리가 내려가고 가계대출이 빠르게 늘었어요.", "2001~2002년 서울 아파트값이 크게 올랐어요."],
+    view: "위기 때 푼 규제·세금 혜택과 낮아진 금리가 겹쳐 회복을 넘어 급등으로 이어졌다는 평가가 많아요." },
+  { id: "rmh", name: "노무현", s: "200302", e: "200802", party: "새천년민주당 → 열린우리당", lean: "진보",
+    policies: [["2003.10", "10·29 대책: 종합부동산세 도입 예고, 투기지역 대출 강화"], ["2005.8", "8·31 대책: 종부세 강화, 2주택자 양도세 중과"], ["2006.3", "3·30 대책: DTI 처음 도입, 재건축 초과이익 환수"], ["2006.11", "11·15 대책: LTV·DTI 확대"], ["2003~07", "판교·동탄·광교 등 2기 신도시 발표"], ["2007.9", "민간 아파트 분양가상한제 확대 시행"]],
+    facts: ["전 세계적으로 금리가 낮고 집값이 오르던 시기였어요.", "강남·분당·목동 등 이른바 '버블세븐' 지역이 크게 올랐어요.", "2기 신도시는 발표 뒤 입주까지 여러 해가 걸렸어요."],
+    view: "세금·대출 규제를 여러 번 강화했지만 저금리 유동성과 공급 시차 때문에 수도권 급등을 막지 못했다는 평가가 많아요." },
+  { id: "lmb", name: "이명박", s: "200802", e: "201302", party: "한나라당 → 새누리당", lean: "보수",
+    policies: [["2008.9", "글로벌 금융위기 (리먼 브러더스 파산)"], ["2008.9", "보금자리주택(그린벨트 일부 해제) 공급 계획"], ["2008", "종부세 완화(1주택 기준 9억), 양도세 완화"], ["2008.11", "강남3구 외 투기지역 해제"]],
+    facts: ["금융위기 뒤 경기가 얼어붙었어요.", "2010~2012년 수도권 아파트값이 내렸고, 대출로 산 집 때문에 힘든 '하우스푸어'라는 말이 나왔어요.", "같은 시기 지방 아파트값은 올랐어요."],
+    view: "금융위기와 2기 신도시·보금자리 공급이 겹쳐 수도권이 약세였다는 평가가 많아요." },
+  { id: "pgh", name: "박근혜", s: "201302", e: "201703", party: "새누리당", lean: "보수",
+    policies: [["2013.4", "4·1 대책: 생애최초 취득세 면제, 신규·미분양 양도세 5년 면제"], ["2014.8", "LTV 70%·DTI 60%로 완화"], ["2014.9", "9·1 대책: 재건축 연한 40→30년, 택지개발촉진법 폐지(대규모 택지 지정 중단)"], ["2014~16", "기준금리 여러 번 인하, 2016.6 1.25%"], ["2016.12", "탄핵소추로 직무정지 (2017.3 파면)"]],
+    facts: ["대출이 쉬워지고 금리가 내려가며 거래가 살아났어요.", "2015~2016년 분양 물량이 크게 늘었어요."],
+    view: "대출 완화와 저금리가 '빚내서 집 사라'는 흐름을 만들어 회복을 이끌었다는 평가가 많아요." },
+  { id: "hka", name: "황교안 (권한대행)", s: "201703", e: "201705", party: "국무총리 권한대행", lean: "대행", short: true,
+    policies: [["2017.3", "대통령 파면 뒤 조기 대선까지 권한대행"]], facts: [], view: "" },
+  { id: "mji", name: "문재인", s: "201705", e: "202205", party: "더불어민주당", lean: "진보",
+    policies: [["2017.8", "8·2 대책: 투기과열지구·투기지역 지정, 다주택 양도세 중과, LTV·DTI 40%"], ["2018.9", "9·13 대책: 종부세 강화, 규제지역 2주택 이상 주담대 금지"], ["2018.12", "3기 신도시(남양주 왕숙·하남 교산 등) 발표"], ["2019.12", "12·16 대책: 15억 초과 아파트 주담대 금지"], ["2020.5", "기준금리 0.5% (역대 최저)"], ["2020.7", "임대차 2법(계약갱신청구권·5% 상한) 시행, 7·10 다주택 취득세 중과"], ["2021.2", "2·4 공급대책 (전국 83만 호)"], ["2021.8", "기준금리 인상 시작"]],
+    facts: ["코로나19로 전 세계 금리가 내려가고 돈이 많이 풀렸어요.", "2020~2021년 서울 아파트값이 크게 올랐어요.", "3기 신도시는 임기 안에 입주가 거의 없었어요."],
+    view: "역대 최저 금리와 유동성, 공급 부족 우려, 규제가 오히려 '똘똘한 한 채' 쏠림을 키웠다는 해석이 함께 나와요. 어느 쪽이 더 컸는지는 의견이 갈려요." },
+  { id: "ysy", name: "윤석열", s: "202205", e: "202504", party: "국민의힘", lean: "보수",
+    policies: [["2022.7~2023.1", "기준금리 빠른 인상 (1.75% → 3.5%)"], ["2023.1", "1·3 대책: 강남3구·용산 빼고 규제지역 해제, 전매제한 완화"], ["2023.1", "특례보금자리론 출시"], ["2024.1", "신생아 특례대출"], ["2024.8", "8·8 공급대책"], ["2024.9", "스트레스 DSR 2단계"], ["2024.12", "비상계엄 뒤 탄핵소추로 직무정지, 권한대행 체제"], ["2025.3", "강남3구·용산 전체 토지거래허가구역 지정 (권한대행 기간)"], ["2025.4", "파면"]],
+    facts: ["2022년 하반기~2023년 초 금리가 빠르게 오르며 집값이 크게 내렸어요.", "2024년 서울 아파트값이 다시 올랐어요."],
+    view: "급락은 금리 급등 영향이 컸고, 이후 규제 완화·정책 대출과 공급 부족 우려가 서울 반등을 이끌었다는 평가가 많아요." },
+  { id: "hdsc", name: "한덕수·최상목 (권한대행)", s: "202504", e: "202506", party: "권한대행", lean: "대행", short: true,
+    policies: [["2025.4", "대통령 파면 뒤 6월 대선까지 권한대행"]], facts: [], view: "" },
+  { id: "ljm", name: "이재명", s: "202506", e: null, party: "더불어민주당", lean: "진보",
+    policies: [["2025.6", "6·27 대책: 수도권 주담대 최대 6억, 다주택자 수도권 주담대 금지"], ["2025.9", "9·7 공급대책: 수도권 5년간 135만 호 착공 목표, 규제지역 LTV 40%"], ["2025.10", "10·15 대책: 서울 전역·경기 12곳 규제지역·토지거래허가구역, 비싼 집 대출 한도 축소"], ["2026.7", "규제지역 추가 (용인 기흥·화성 동탄·구리)"], ["2026.8", "8·13 공급대책: 수도권 23만 호+α 추가"]],
+    facts: ["임기 초 서울 아파트값 오름세가 강했어요.", "대출 규제가 크게 강화됐어요."],
+    view: "진행 중인 임기라 평가하기 이르러요." },
+];
+const eraState = { sel: "ljm" };
+
+function eraStats(H, era, months) {
+  const S = Object.fromEntries(H.series.seoulApt?.points || []), K = Object.fromEntries(H.series.korApt?.points || []), R = Object.fromEntries(H.series.rate?.points || []);
+  const s = era.s < months[0] ? months[0] : era.s, e = era.e && era.e <= months.at(-1) ? era.e : months.at(-1);
+  const yrs = Math.max(1 / 12, (ymNum(e) - ymNum(s)) / 12);
+  const ch = (M) => M[s] && M[e] ? (M[e] / M[s] - 1) * 100 : null;
+  const cs = ch(S);
+  return { s, e, yrs, seoul: cs, kor: ch(K), yr: cs == null ? null : (Math.pow(1 + cs / 100, 1 / yrs) - 1) * 100, r0: R[s], r1: R[e] };
+}
+const ymNum = (ym) => +ym.slice(0, 4) * 12 + (+ym.slice(4) - 1);
+
+function eraChart(el, H, months, onPick) {
+  const W = Math.max(320, el.clientWidth), Hh = W < 560 ? 280 : 320, m = { l: 44, r: W < 560 ? 40 : 52, t: 40, b: 26 };
+  const iw = W - m.l - m.r, ih = Hh - m.t - m.b, n = months.length;
+  const S = Object.fromEntries(H.series.seoulApt.points), K = Object.fromEntries(H.series.korApt?.points || []), R = Object.fromEntries(H.series.rate?.points || []);
+  const vs = months.flatMap(ym => [S[ym], K[ym]]).filter(v => v != null);
+  const ticks = niceTicks(0, Math.max(...vs)), y1 = ticks.at(-1);
+  const X = (i) => m.l + (i / (n - 1)) * iw, Y = (v) => m.t + ih - (v / y1) * ih, idx = (ym) => Math.max(0, Math.min(n - 1, ymNum(ym) - ymNum(months[0])));
+  let svg = `<svg viewBox="0 0 ${W} ${Hh}" height="${Hh}" role="img" aria-label="정권별 서울·전국 아파트 매매가격지수">`;
+  ERAS.forEach(er => {
+    const a = X(idx(er.s)), b = X(er.e ? idx(er.e) : n - 1), w = b - a;
+    if (w <= 0) return;
+    const on = er.id === eraState.sel;
+    svg += `<g class="era${on ? " on" : ""}" data-id="${er.id}"><rect x="${a}" y="${m.t}" width="${w}" height="${ih}" fill="${LEAN_COLOR[er.lean]}" opacity="${on ? .22 : .08}"/>`
+      + `<rect x="${a + 1}" y="${m.t - 8}" width="${Math.max(1, w - 2)}" height="6" rx="2" fill="${LEAN_COLOR[er.lean]}"/>`
+      + (w > 30 && !er.short ? `<text class="era-name" x="${a + w / 2}" y="${m.t - 14}" text-anchor="middle">${esc(W < 560 && w < 48 ? er.name.slice(0, 1) : er.name)}</text>` : "")
+      + `<rect class="era-hit" x="${a}" y="0" width="${w}" height="${m.t}" fill="transparent"/></g>`;
+  });
+  svg += `<g class="axis">`;
+  for (const t of ticks) svg += `<line class="gridline" x1="${m.l}" x2="${m.l + iw}" y1="${Y(t)}" y2="${Y(t)}"/><text x="${m.l - 8}" y="${Y(t) + 4}" text-anchor="end">${t}</text>`;
+  months.forEach((ym, i) => { const y = +ym.slice(0, 4); if (ym.endsWith("01") && y % (W < 560 ? 10 : 5) === 0) svg += `<text x="${X(i)}" y="${Hh - 6}" text-anchor="middle">${y}</text>`; });
+  svg += `<line class="baseline" x1="${m.l}" x2="${m.l + iw}" y1="${m.t + ih}" y2="${m.t + ih}"/></g>`;
+  const path = (M) => months.map((ym, i) => M[ym] == null ? "" : `${i && M[months[i - 1]] != null ? "L" : "M"}${X(i).toFixed(1)},${Y(M[ym]).toFixed(1)}`).join("");
+  const lines = [["서울", S, "var(--cat-1)"], ["전국", K, "var(--cat-2)"]];
+  lines.forEach(([, M, c]) => { svg += `<path class="series" d="${path(M)}" stroke="${c}"/>`; });
+  const ends = lines.map(([nm, M]) => ({ nm, y: Y(M[months.at(-1)] ?? 0) })).sort((a, b) => a.y - b.y);
+  if (ends[1].y - ends[0].y < 14) ends[1].y = ends[0].y + 14;
+  ends.forEach(e => { svg += `<text class="endlabel" x="${m.l + iw + 6}" y="${e.y + 4}">${e.nm}</text>`; });
+  svg += `<g class="hover" style="display:none"><line class="cross" y1="${m.t}" y2="${m.t + ih}"/>${lines.map(([, , c]) => `<circle class="dot" r="5" fill="${c}"/>`).join("")}</g>`;
+  svg += `<rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="transparent" class="hit"/></svg>`;
+  el.innerHTML = svg; el.classList.add("chart");
+  const sv = $("svg", el), hov = $(".hover", el), hit = $(".hit", el);
+  const at = (ev) => { const r = sv.getBoundingClientRect(); return Math.max(0, Math.min(n - 1, Math.round(((ev.clientX - r.left) * (W / r.width) - m.l) / iw * (n - 1)))); };
+  const eraOf = (ym) => ERAS.filter(er => er.s <= ym && (!er.e || ym < er.e)).at(-1);
+  hit.addEventListener("mousemove", (ev) => {
+    const i = at(ev), ym = months[i], er = eraOf(ym);
+    hov.style.display = ""; $(".cross", hov).setAttribute("x1", X(i)); $(".cross", hov).setAttribute("x2", X(i));
+    hov.querySelectorAll("circle").forEach((c, k) => { const v = lines[k][1][ym]; c.style.display = v == null ? "none" : ""; if (v != null) { c.setAttribute("cx", X(i)); c.setAttribute("cy", Y(v)); } });
+    showTip(`<b>${ym.slice(0, 4)}년 ${+ym.slice(4)}월</b>${er ? ` · ${esc(er.name)}` : ""}<br>서울 아파트 ${S[ym]?.toFixed(1) ?? "-"}<br>전국 아파트 ${K[ym]?.toFixed(1) ?? "-"}${R[ym] != null ? `<br>기준금리 ${R[ym].toFixed(2)}%` : ""}`, ev.pageX, ev.pageY);
+  });
+  hit.addEventListener("mouseleave", () => { hov.style.display = "none"; hideTip(); });
+  hit.addEventListener("click", (ev) => { const er = eraOf(months[at(ev)]); if (er) onPick(er.id); });
+  el.querySelectorAll(".era-hit").forEach(r => r.addEventListener("click", () => onPick(r.parentNode.dataset.id)));
+}
+
+async function renderEras(app) {
+  const H = await load("history.json").catch(() => null);
+  if (!H?.series?.seoulApt?.points?.length) { app.innerHTML = `<section class="panel"><div class="empty">아직 긴 집값 자료를 받지 못했어요. 다음 자동 실행 뒤에 보여요.</div></section>`; return; }
+  const months = H.series.seoulApt.points.map(p => p[0]);
+  const last = months.at(-1), lastTxt = `${last.slice(0, 4)}년 ${+last.slice(4)}월`;
+  const rows = ERAS.map(er => ({ er, st: eraStats(H, er, months) })).filter(r => r.st.e > months[0]);
+  const fmtR = (v) => v == null ? "-" : v.toFixed(2) + "%";
+  app.innerHTML = `
+    <section class="panel">
+      <div class="glance-hero" style="margin:0 0 10px">${HOUSE_ART}<div><b>정권별 집값</b><p>1986년부터 서울·전국 아파트값이 어떻게 움직였는지 대통령 임기별로 나눠 봤어요. 띠 색은 대통령 소속 정당(여당) 계열이에요. 위쪽 띠나 표를 누르면 그때 정책과 배경이 나와요.</p></div></div>
+      <div class="row legend-row">${["보수", "진보", "대행"].map(l => `<span class="lg"><i style="background:${LEAN_COLOR[l]}"></i>${LEAN_LABEL[l]}</span>`).join("")}<span class="lg"><i class="ln" style="background:var(--cat-1)"></i>서울 아파트</span><span class="lg"><i class="ln" style="background:var(--cat-2)"></i>전국 아파트</span></div>
+      <div id="eraChart"></div>
+      <p class="note">통계값: KB 아파트 매매가격지수(2022년 1월 = 100, 월별). 100보다 크면 2022년 1월보다 비싸다는 뜻이에요. 실제 거래가가 아니에요. 출처: 한국은행 경제통계시스템(ECOS) 901Y062 · 자료 끝 ${lastTxt} · 받은 시각 ${esc(H.updatedAt || "")}</p>
+    </section>
+    <section class="panel">
+      <h2>기준금리 <span class="tag">통계값</span></h2>
+      <div id="rateLong"></div>
+      <p class="note">집값과 단위가 달라 따로 그렸어요. 1999년 5월부터 있어요. 출처: 한국은행 ECOS 722Y001</p>
+    </section>
+    <section class="panel">
+      <h2>임기별 아파트값 변화 <span class="tag">통계값으로 계산</span></h2>
+      <div class="tbl-wrap"><table class="era-tbl"><thead><tr><th>대통령 (여당)</th><th>기간</th><th class="num">서울</th><th class="num">전국</th><th class="num">서울 1년 평균</th><th class="num">기준금리</th></tr></thead><tbody>
+        ${rows.map(({ er, st }) => `<tr class="link${er.id === eraState.sel ? " on" : ""}" data-id="${er.id}"><td><i class="lean-dot" style="background:${LEAN_COLOR[er.lean]}"></i><b>${esc(er.name)}</b><div class="note">${esc(er.party)}</div></td><td class="note">${st.s.slice(0, 4)}.${st.s.slice(4)} ~ ${er.e ? `${st.e.slice(0, 4)}.${st.e.slice(4)}` : "현재"}</td><td class="num">${pctHtml(st.seoul)}</td><td class="num">${pctHtml(st.kor)}</td><td class="num">${st.yrs >= 1 ? pctHtml(st.yr) : `<span class="note">1년 미만</span>`}</td><td class="num note">${st.r0 != null || st.r1 != null ? `${fmtR(st.r0)} → ${fmtR(st.r1)}` : "-"}</td></tr>`).join("")}
+      </tbody></table></div>
+      <p class="note">취임한 달과 물러난 달(진행 중이면 최신 달)의 지수로 계산했어요. 전두환은 1986년 1월부터만 계산했어요. 물가는 빼지 않은 숫자예요.</p>
+    </section>
+    <section class="panel" id="eraDetail"></section>
+    <section class="panel note-panel"><p class="note"><b>읽을 때 주의</b> · 집값은 금리, 경기, 공급(입주 물량), 세계 경제가 함께 움직여요. 정책 효과는 보통 몇 년 뒤에 나타나서(예: 신도시는 발표 뒤 입주까지 5년 이상), 그 임기 안의 변화를 그 대통령 한 사람 때문이라고 보기 어려워요. '성향'은 소속 정당 계열로 단순히 나눈 거예요.</p></section>`;
+  const draw = () => {
+    const er = ERAS.find(x => x.id === eraState.sel), st = eraStats(H, er, months);
+    $("#eraDetail").innerHTML = `
+      <div class="row" style="margin:0 0 8px"><i class="lean-dot" style="background:${LEAN_COLOR[er.lean]}"></i><h2 style="margin:0">${esc(er.name)}</h2><span class="note">${esc(er.party)} · ${LEAN_LABEL[er.lean]}</span><span class="spacer"></span><span class="note">서울 ${pctHtml(st.seoul)} · 전국 ${pctHtml(st.kor)}</span></div>
+      <div class="era-cols">
+        <div><h3>주요 정책·사건 <span class="tag">사실</span></h3><ul class="era-time">${er.policies.map(([d, t]) => `<li><span class="d">${esc(d)}</span>${esc(t)}</li>`).join("")}</ul></div>
+        <div>${er.facts.length ? `<h3>그때 상황 <span class="tag">사실</span></h3><ul class="era-facts">${er.facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul>` : ""}
+          ${er.view ? `<h3>흔히 꼽는 원인 <span class="tag tag-view">해석</span></h3><p class="era-view">${esc(er.view)}</p>` : ""}</div>
+      </div>
+      <p class="note">정책 날짜는 정부 발표 기준이에요. 해석은 언론·연구에서 자주 나오는 설명을 요약한 것이고 정답이 아니에요.</p>`;
+    app.querySelectorAll(".era-tbl tr[data-id]").forEach(tr => tr.classList.toggle("on", tr.dataset.id === eraState.sel));
+  };
+  const pick = (id) => { eraState.sel = id; eraChart($("#eraChart"), H, months, pick); draw(); $("#eraDetail").scrollIntoView({ behavior: "smooth", block: "nearest" }); };
+  eraChart($("#eraChart"), H, months, pick);
+  const R = Object.fromEntries(H.series.rate?.points || []), rm = months.filter(ym => ym >= "199905");
+  if (rm.length) lineChart($("#rateLong"), { xs: rm, height: 160, series: [{ name: "기준금리", values: rm.map(ym => R[ym] ?? null), color: "var(--cat-1)" }], yFmt: v => v + "%", zeroBase: true, connectGaps: true, yearStep: $("#rateLong").clientWidth < 560 ? 10 : 2, tipRows: i => `<br>기준금리 ${R[rm[i]]?.toFixed(2) ?? "-"}%`, label: "기준금리 추이" });
+  draw();
+  app.querySelectorAll(".era-tbl tr[data-id]").forEach(tr => tr.onclick = () => pick(tr.dataset.id));
+}
+
 async function route() {
   hideTip();
   const h = location.hash.replace(/^#\/?/, "");
@@ -1975,6 +2233,8 @@ async function route() {
     else if (page === "map") await renderMapPage(app, a);
     else if (page === "schools") await renderSchools(app, a);
     else if (page === "guide") renderGuide(app);
+    else if (page === "terms") renderTerms(app);
+    else if (page === "eras") await renderEras(app);
     else if (page === "ranking") await renderRanking(app);
     else if (page === "regions") await renderRegions(app, a);
     else if (page === "c") await renderComplex(app, a, b);
