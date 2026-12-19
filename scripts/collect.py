@@ -44,6 +44,13 @@ class QuotaExceeded(Exception):
     pass
 
 
+class Unreachable(Exception):
+    pass
+
+
+FAIL_STREAK = [0]  # 연결 실패가 연달아 이어지면 일찍 멈춘다
+
+
 # ---------------------------------------------------------------- API 호출
 
 def fetch_xml(code, ym, page, key):
@@ -54,11 +61,15 @@ def fetch_xml(code, ym, page, key):
     last_err = None
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(f"{API_URL}?{params}", timeout=30) as resp:
+            with urllib.request.urlopen(f"{API_URL}?{params}", timeout=20) as resp:
+                FAIL_STREAK[0] = 0
                 return resp.read()
         except (urllib.error.URLError, TimeoutError) as e:
             last_err = e
             time.sleep(2 * (attempt + 1))
+    FAIL_STREAK[0] += 1
+    if FAIL_STREAK[0] >= 10:
+        raise Unreachable(f"공공데이터포털 서버에 10번 연달아 연결하지 못했어요 ({last_err})")
     raise RuntimeError(f"{code} {ym} p{page}: 연결 실패 ({last_err})")
 
 
@@ -189,7 +200,7 @@ def fetch_all_regions(ym, key, mock, errors):
     for code in all_regions():
         try:
             items = fetch_month(code, ym, key, mock)
-        except QuotaExceeded:
+        except (QuotaExceeded, Unreachable):
             raise
         except Exception as e:  # 한 지역이 실패해도 나머지는 계속
             errors.append(str(e))
@@ -276,6 +287,9 @@ def main():
             print(log[-1], flush=True)
     except QuotaExceeded as e:
         log.append(f"하루 호출 한도에 걸려 여기서 멈춤. 남은 달은 다음 실행에서 이어서 받아요. ({e})")
+        print(log[-1], flush=True)
+    except Unreachable as e:
+        log.append(f"서버 연결이 안 돼서 멈춤. 다음 실행에서 다시 시도해요. ({e})")
         print(log[-1], flush=True)
 
     have = [ym for ym in all_months if month_path(store, ym).exists()]
