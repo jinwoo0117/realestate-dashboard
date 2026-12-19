@@ -344,6 +344,8 @@ def main():
         news = json.loads((store / "news.json").read_text(encoding="utf-8"))
         news.pop("log", None)
         dump(out / "news.json", news)
+    if (store / "history.json").exists():
+        dump(out / "history.json", json.loads((store / "history.json").read_text(encoding="utf-8")))
     if (store / "supply.json").exists():
         dump(out / "supply.json", json.loads((store / "supply.json").read_text(encoding="utf-8")))
     if (store / "schools.json").exists():

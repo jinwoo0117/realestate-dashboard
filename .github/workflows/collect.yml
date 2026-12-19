@@ -68,6 +68,13 @@ jobs:
           ECOS_KEY: ${{ secrets.ECOS_KEY }}
         run: python scripts/news.py --store store
 
+      - name: 긴 집값 역사 (ECOS KB 지수·기준금리, 정권별 집값용)
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          ECOS_KEY: ${{ secrets.ECOS_KEY }}
+        run: python scripts/history.py --store store
+
       - name: 학교 정보 (학교알리미, 20일에 한 번)
         continue-on-error: true
         timeout-minutes: 40

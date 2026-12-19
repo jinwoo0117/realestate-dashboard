@@ -4,10 +4,11 @@ permissions: { contents: read }
 jobs:
   p:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: python scripts/idx_probe.py
-        env: { KOSIS_KEY: "${{ secrets.KOSIS_KEY }}" }
+      - run: mkdir -p st && python scripts/history.py --store st
+      - uses: actions/upload-artifact@v4
+        with: { name: history, path: st/history.json }
