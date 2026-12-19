@@ -573,8 +573,9 @@ async function renderRegions(app, focus) {
 
 // ------------------------------------------------------------------ 화면: 청약
 
-const applyState = { status: "open", sido: "", remndr: true };
+const applyState = { status: "open", sido: "", remndr: true, month: null, day: null, scoreSido: "" };
 const RULES = { speculative: "투기과열", adjusted: "조정지역", priceCap: "분양가상한제", publicLand: "공공택지", redevelop: "정비사업" };
+const EV_KIND = { "특별공급": "sp", "1순위": "r1", "1순위 해당지역": "r1", "1순위 기타지역": "r1", "2순위": "r2", "무순위 접수": "rm", "당첨자 발표": "win" };
 
 function applyStatus(n, today) {
   const d = n.dates || {};
@@ -589,19 +590,48 @@ const STATUS_NAME = { soon: "접수 예정", open: "접수 중", wait: "발표 �
 const fmtDate = (s) => s ? `${+s.slice(5, 7)}.${+s.slice(8, 10)}` : "";
 const fmtRange = (a) => !a ? "" : Array.isArray(a) ? (a[0] && a[1] && a[0] !== a[1] ? `${fmtDate(a[0])}~${fmtDate(a[1])}` : fmtDate(a[0] || a[1])) : fmtDate(a);
 const firstOf = (a) => Array.isArray(a) ? a[0] : a;
+const ymd = (dt) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
 
-function applyEvents(notices, today, days = 14) {
-  const until = new Date(today); until.setDate(until.getDate() + days);
-  const untilS = until.toISOString().slice(0, 10), ev = [];
-  for (const n of notices) {
-    const d = n.dates || {};
+function noticeEvents(n) {
+  const d = n.dates || {}, out = [];
+  if (n.kind === "remndr") {
+    if (firstOf(d.receipt)) out.push(["무순위 접수", firstOf(d.receipt)]);
+  } else {
     const same = d.rank1Local && d.rank1Local === d.rank1Etc;
-    const items = [["특별공급", firstOf(d.special)], [same ? "1순위" : "1순위 해당지역", d.rank1Local], ["1순위 기타지역", same ? null : d.rank1Etc], ["2순위", d.rank2Local],
-                   ["당첨자 발표", d.winner]];
-    if (n.kind === "remndr") items.splice(0, 4, ["무순위 접수", firstOf(d.receipt)]);
-    for (const [label, date] of items) if (date && date >= today && date <= untilS) ev.push({ date, label, n });
+    if (firstOf(d.special)) out.push(["특별공급", firstOf(d.special)]);
+    if (d.rank1Local) out.push([same ? "1순위" : "1순위 해당지역", d.rank1Local]);
+    if (d.rank1Etc && !same) out.push(["1순위 기타지역", d.rank1Etc]);
+    if (d.rank2Local) out.push(["2순위", d.rank2Local]);
   }
-  return ev.sort((a, b) => a.date.localeCompare(b.date));
+  if (d.winner) out.push(["당첨자 발표", d.winner]);
+  return out.map(([label, date]) => ({ label, date, n }));
+}
+
+// ---- 내 가점 (청약 가점제 84점 만점, 대략 계산) ----
+const MyScore = {
+  get() { try { return JSON.parse(localStorage.getItem("myscore-v1")) || null; } catch { return null; } },
+  save(v) { localStorage.setItem("myscore-v1", JSON.stringify(v)); },
+  calc(v) {
+    if (!v) return null;
+    const home = v.owner ? 0 : (v.homeless < 1 ? 2 : 2 * (Math.min(Math.floor(v.homeless), 15) + 1));
+    const fam = 5 + 5 * Math.min(v.family, 6);
+    const acct = (m) => m < 0.5 ? 1 : m < 1 ? 2 : Math.min(17, Math.floor(m) + 2);
+    let bank = acct(v.account);
+    if (v.spouse > 0) bank = Math.min(17, bank + Math.min(3, Math.floor(acct(v.spouse) / 2)));
+    return { home, fam, bank, total: home + fam + bank };
+  },
+};
+const scoreNum = (x) => { const v = parseFloat(x); return Number.isFinite(v) && v > 0 ? v : null; };
+function bestScore(n, type) {
+  const sc = (n.scores || []).filter(c => (!type || c.type === type) && scoreNum(c.min) != null);
+  return sc.find(c => /해당/.test(c.reside || "")) || sc[0] || null;
+}
+function rateOf(n, type) {
+  const comp = n.competition || [];
+  const r = comp.find(c => c.type === type && String(c.rank) === "1" && /해당/.test(c.reside || "")) || comp.find(c => c.type === type && String(c.rank) === "1");
+  if (!r?.rate || r.rate === "-") return null;
+  const m = String(r.rate).match(/△\s*([\d,]+)/);
+  return m ? { short: true, text: `미달 ${m[1]}` } : { short: false, text: `${r.rate} : 1`, v: parseFloat(r.rate) };
 }
 
 async function renderApply(app) {
@@ -610,87 +640,188 @@ async function renderApply(app) {
   const today = LATEST.today, st = applyState;
   const all = data.notices || [];
   if (!all.length) { app.innerHTML = `<section class="panel"><div class="empty">아직 청약 공고를 받지 않았어요. 다음 자동 수집 뒤에 보여요.</div></section>`; return; }
+  if (!st.month) st.month = today.slice(0, 7);
+  if (!st.day) {  // 오늘 일정이 없으면 가장 가까운 일정 날짜를 먼저 보여준다
+    const next = all.flatMap(noticeEvents).map(e => e.date).filter(d => d >= today).sort()[0];
+    st.day = next || today; st.month = st.day.slice(0, 7);
+  }
   const seg = (id, items, cur) => `<div class="seg" id="${id}">${items.map(([v, l]) => `<button class="${v === cur ? "on" : ""}" data-v="${v}">${l}</button>`).join("")}</div>`;
   const counts = {}; for (const n of all) { const s = applyStatus(n, today); counts[s] = (counts[s] || 0) + 1; }
+  const visible = () => all.filter(n => (!st.sido || n.sido === st.sido) && (st.remndr || n.kind !== "remndr"));
+
   app.innerHTML = `
+    <div class="row">
+      ${seg("aSido", [["", "수도권"], ["서울", "서울"], ["경기", "경기"], ["인천", "인천"]], st.sido)}
+      <label class="note"><input type="checkbox" id="aRem"${st.remndr ? " checked" : ""}> 무순위·잔여세대 포함</label>
+    </div>
+    <div class="apply-top">
+      <section class="panel">
+        <div class="row"><button class="btn" id="calPrev">‹</button><h2 style="margin:0" id="calTitle"></h2><button class="btn" id="calNext">›</button><span class="spacer"></span><button class="btn" id="calToday">오늘</button></div>
+        <div class="cal" id="cal"></div>
+        <div class="legend" style="margin-top:10px">${[["sp", "특별공급"], ["r1", "1순위"], ["r2", "2순위"], ["rm", "무순위"], ["win", "당첨 발표"]].map(([k, l]) => `<span><i class="ev-dot k-${k}"></i>${l}</span>`).join("")}</div>
+      </section>
+      <section class="panel"><div id="dayList"></div></section>
+    </div>
+    <section class="panel" id="myScore"></section>
     <section class="panel">
-      <div class="row"><h2 style="margin:0">다가오는 청약 일정</h2><span class="spacer"></span><div class="seg" id="aDays"><button class="on" data-v="14">2주</button><button data-v="30">한 달</button></div></div>
-      <div id="events"></div>
-    </section>
-    <section class="panel">
-      <div class="row">
-        ${seg("aStatus", [["open", `접수 중·예정 ${(counts.open || 0) + (counts.soon || 0)}`], ["wait", `발표 대기 ${counts.wait || 0}`], ["past", `지난 공고 ${counts.past || 0}`]], st.status)}
-        ${seg("aSido", [["", "수도권"], ["서울", "서울"], ["경기", "경기"], ["인천", "인천"]], st.sido)}
-        <label class="note"><input type="checkbox" id="aRem"${st.remndr ? " checked" : ""}> 무순위·잔여세대 포함</label>
-      </div>
+      <div class="row">${seg("aStatus", [["open", `접수 중·예정 ${(counts.open || 0) + (counts.soon || 0)}`], ["wait", `발표 대기 ${counts.wait || 0}`], ["past", `지난 공고 ${counts.past || 0}`]], st.status)}
+        <span class="spacer"></span><span class="note">공고를 누르면 주택형별 분양가·경쟁률·가점이 펼쳐져요</span></div>
       <div id="notices"></div>
     </section>
-    <p class="note">분양가는 주택형별 최고가예요. 평당 분양가는 전용면적 기준이고, '신축 시세'는 같은 지역에서 준공 5년 이내 아파트의 최근 3개월 중위 평당가(전용 기준)예요. 경쟁률·당첨 가점은 청약홈에 올라온 뒤에 보여요. 신청 전에는 반드시 청약홈 공고문을 확인하세요.</p>`;
+    <section class="panel">
+      <h2>최근 당첨 가점 모아보기</h2>
+      <p class="note" style="margin-top:-6px">지난 공고의 주택형별 당첨 최저 가점(해당지역)이에요. 내 가점을 넣으면 넘는 곳에 표시돼요.</p>
+      <div class="tbl-wrap"><table id="scoreTbl"></table></div>
+    </section>
+    <p class="note">분양가는 주택형별 최고가, 평당 분양가는 전용면적 기준이에요. '신축 시세'는 같은 지역 준공 5년 이내 아파트의 최근 3개월 중위 평당가예요. 내 가점은 이 브라우저에만 저장되고, 대략 계산이니 신청 전에 <a href="https://www.applyhome.co.kr" target="_blank" rel="noopener">청약홈</a>에서 꼭 확인하세요.</p>`;
 
-  const drawEvents = () => {
-    const ev = applyEvents(all.filter(n => (!st.sido || n.sido === st.sido) && (st.remndr || n.kind !== "remndr")), today, st.days || 14);
-    if (!ev.length) { $("#events").innerHTML = `<div class="empty">이 기간에 잡힌 일정이 없어요</div>`; return; }
-    let html = "", last = "";
-    for (const e of ev) {
-      if (e.date !== last) { const dd = new Date(e.date); html += `<div class="ev-date">${fmtDate(e.date)} <span>${"일월화수목금토"[dd.getDay()]}${e.date === today ? " · 오늘" : ""}</span></div>`; last = e.date; }
-      html += `<div class="ev"><span class="ev-label">${e.label}</span><span class="link" data-notice="${esc(e.n.id)}">${esc(e.n.name)}</span><span class="note">${esc(e.n.sido)} · ${esc(e.n.ref?.name || "")}</span></div>`;
+  // ---- 달력 ----
+  const drawCal = () => {
+    const [y, m] = st.month.split("-").map(Number);
+    $("#calTitle").textContent = `${y}년 ${m}월`;
+    const first = new Date(y, m - 1, 1), start = new Date(first); start.setDate(1 - first.getDay());
+    const evs = visible().flatMap(noticeEvents);
+    const byDay = {}; for (const e of evs) (byDay[e.date] ||= []).push(e);
+    let html = `<div class="cal-head">${"일월화수목금토".split("").map(d => `<div>${d}</div>`).join("")}</div><div class="cal-grid">`;
+    for (let i = 0; i < 42; i++) {
+      const dt = new Date(start); dt.setDate(start.getDate() + i);
+      const key = ymd(dt), list = byDay[key] || [], other = dt.getMonth() !== m - 1;
+      if (i >= 35 && other) break;
+      const kinds = [...new Set(list.map(e => EV_KIND[e.label] || "etc"))];
+      html += `<button class="cal-day${other ? " other" : ""}${key === today ? " today" : ""}${key === st.day ? " sel" : ""}${dt.getDay() === 0 ? " sun" : ""}" data-d="${key}">
+        <span class="dn">${dt.getDate()}</span>
+        ${list.length ? `<span class="dots">${kinds.map(k => `<i class="ev-dot k-${k}"></i>`).join("")}</span><span class="cnt">${list.length}건</span>` : ""}
+      </button>`;
     }
-    $("#events").innerHTML = html;
+    $("#cal").innerHTML = html + "</div>";
   };
-
-  const typeTable = (n) => {
-    const types = (n.types || []).filter(t => t.excl);
-    if (!types.length) return "";
-    const comp = n.competition || [], sc = n.scores || [];
-    const rate = (t) => { const r = comp.find(c => c.type === t.type && String(c.rank) === "1" && /해당/.test(c.reside || "")) || comp.find(c => c.type === t.type && String(c.rank) === "1"); if (!r?.rate || r.rate === "-") return ""; const m = String(r.rate).match(/△\s*([\d,]+)/); return m ? `<span class="down">미달 ${m[1]}</span>` : `${r.rate} : 1`; };
-    const sco = (t) => { const r = sc.find(c => c.type === t.type && /해당/.test(c.reside || "")) || sc.find(c => c.type === t.type); return r?.min && r.min !== "-" ? `${r.min}점 <span class="note">(평균 ${r.avg && r.avg !== "-" ? r.avg : "-"})</span>` : ""; };
-    const newPpy = n.ref?.newPpy;
-    const hasComp = comp.length || sc.length;
-    return `<div class="tbl-wrap"><table><tr><th>주택형 (전용)</th><th class="num">공급</th><th class="num">분양가 (최고)</th><th class="num">평당 분양가</th><th class="num">신축 시세 대비</th>${hasComp ? `<th class="num">1순위 경쟁률</th><th class="num">당첨 최저 가점</th>` : ""}</tr>` +
-      types.map(t => `<tr><td>${t.excl}㎡ (${pyeong(t.excl)}평) <span class="note">${esc(String(t.type).replace(/^0+/, ""))}</span></td><td class="num">${t.supply ?? ""}</td><td class="num"><b>${t.price ? won(t.price) : "-"}</b></td>
-        <td class="num">${t.ppy ? won(t.ppy) : "-"}</td><td class="num">${t.ppy && newPpy ? pctHtml((t.ppy / newPpy - 1) * 100) : "-"}</td>${hasComp ? `<td class="num">${rate(t) || "-"}</td><td class="num">${sco(t) || "-"}</td>` : ""}</tr>`).join("") + `</table></div>`;
-  };
-
-  const drawNotices = () => {
-    let list = all.filter(n => {
-      const s = applyStatus(n, today);
-      if (st.status === "open" ? !(s === "open" || s === "soon") : s !== st.status) return false;
-      if (st.sido && n.sido !== st.sido) return false;
-      if (!st.remndr && n.kind === "remndr") return false;
-      return true;
-    });
-    list.sort((a, b) => st.status === "past" ? (b.dates?.notice || "").localeCompare(a.dates?.notice || "") : (firstOf(a.dates?.special) || firstOf(a.dates?.receipt) || "").localeCompare(firstOf(b.dates?.special) || firstOf(b.dates?.receipt) || ""));
-    if (!list.length) { $("#notices").innerHTML = `<div class="empty">해당하는 공고가 없어요</div>`; return; }
-    $("#notices").innerHTML = list.map(n => {
-      const d = n.dates || {}, s = applyStatus(n, today);
-      const badges = [n.kind === "remndr" ? "무순위·잔여" : "", ...Object.entries(RULES).filter(([k]) => n.rules?.[k]).map(([, v]) => v)].filter(Boolean).map(b => `<span class="badge b-new">${b}</span>`).join("");
-      const steps = n.kind === "remndr"
-        ? [["접수", d.receipt], ["당첨 발표", d.winner], ["계약", d.contract]]
-        : [["특별공급", d.special], ["1순위 해당", d.rank1Local], ["1순위 기타", d.rank1Etc], ["2순위", d.rank2Local], ["당첨 발표", d.winner], ["계약", d.contract]];
-      const tl = steps.filter(([, v]) => firstOf(v)).map(([l, v]) => { const date = firstOf(v); const cls = date < today ? "done" : date === today ? "now" : ""; return `<div class="step ${cls}"><div class="k">${l}</div><div class="v">${fmtRange(v)}</div></div>`; }).join("");
-      return `<article class="notice" id="n-${esc(n.id)}">
-        <div class="row" style="margin-bottom:4px"><span class="status s-${s}">${STATUS_NAME[s]}</span><h3 class="nm">${esc(n.name)}</h3>${badges}<span class="spacer"></span>${n.url ? `<a class="btn" href="${esc(n.url)}" target="_blank" rel="noopener">청약홈 공고</a>` : ""}</div>
-        <div class="note">${esc(n.addr || "")} · ${n.households ? `${Number(n.households).toLocaleString()}세대` : ""}${n.moveIn ? ` · 입주 ${String(n.moveIn).slice(0, 4)}.${String(n.moveIn).slice(4, 6)}` : ""}${n.builder ? ` · ${esc(n.builder)}` : ""} · 모집공고 ${fmtDate(d.notice)}</div>
-        <div class="timeline">${tl}</div>
-        ${typeTable(n)}
-        ${n.ref?.newPpy ? `<div class="note" style="margin-top:6px">${esc(n.ref.name)} 신축(5년 이내) 중위 평당가 ${won(n.ref.newPpy)} 기준</div>` : ""}
-      </article>`;
+  const drawDay = () => {
+    const list = visible().flatMap(noticeEvents).filter(e => e.date === st.day);
+    const dd = new Date(st.day);
+    const head = `<h2>${+st.day.slice(5, 7)}월 ${+st.day.slice(8)}일 ${"일월화수목금토"[dd.getDay()]}요일${st.day === today ? " · 오늘" : ""}</h2>`;
+    if (!list.length) { $("#dayList").innerHTML = head + `<div class="empty">이 날은 청약 일정이 없어요</div>`; return; }
+    const order = ["특별공급", "1순위", "1순위 해당지역", "1순위 기타지역", "2순위", "무순위 접수", "당첨자 발표"];
+    list.sort((a, b) => order.indexOf(a.label) - order.indexOf(b.label));
+    $("#dayList").innerHTML = head + list.map(e => {
+      const t = (e.n.types || []).filter(x => x.price);
+      const prices = t.map(x => x.price);
+      const ppy = t.map(x => x.ppy).filter(Boolean);
+      const newPpy = e.n.ref?.newPpy;
+      const vs = ppy.length && newPpy ? (Math.min(...ppy) / newPpy - 1) * 100 : null;
+      return `<div class="day-ev"><span class="ev-label k-${EV_KIND[e.label] || "etc"}">${e.label}</span>
+        <div class="grow"><span class="link" data-notice="${esc(e.n.id)}">${esc(e.n.name)}</span>
+        <div class="sub">${esc(e.n.ref?.name || e.n.sido)}${e.n.households ? ` · ${Number(e.n.households).toLocaleString()}세대` : ""}${prices.length ? ` · ${won(Math.min(...prices))}${prices.length > 1 && Math.max(...prices) !== Math.min(...prices) ? `~${won(Math.max(...prices))}` : ""}` : ""}${vs != null ? ` · 신축 시세 대비 ${pctHtml(vs)}` : ""}</div></div></div>`;
     }).join("");
   };
 
-  drawEvents(); drawNotices();
+  // ---- 내 가점 ----
+  const drawMyScore = () => {
+    const v = MyScore.get() || { owner: false, homeless: 0, family: 0, account: 0, spouse: 0 };
+    const r = MyScore.calc(MyScore.get());
+    $("#myScore").innerHTML = `
+      <div class="row"><h2 style="margin:0">내 청약 가점</h2><span class="spacer"></span>${r ? `<span class="score-big">${r.total}<small>/84점</small></span>` : ""}</div>
+      <div class="score-form">
+        <label>무주택 기간 <span class="note">(만 30세 또는 혼인 이후)</span><div><input type="number" id="sHome" min="0" max="40" step="1" value="${v.homeless}"> 년 <label class="note"><input type="checkbox" id="sOwner"${v.owner ? " checked" : ""}> 집이 있어요</label></div></label>
+        <label>부양가족 <span class="note">(본인 제외)</span><div><input type="number" id="sFam" min="0" max="10" value="${v.family}"> 명</div></label>
+        <label>청약통장 가입 기간<div><input type="number" id="sAcc" min="0" max="40" step="0.5" value="${v.account}"> 년</div></label>
+        <label>배우자 통장 가입 기간 <span class="note">(최대 3점 합산)</span><div><input type="number" id="sSp" min="0" max="40" step="0.5" value="${v.spouse}"> 년</div></label>
+      </div>
+      ${r ? `<div class="score-bars">${[["무주택 기간", r.home, 32], ["부양가족", r.fam, 35], ["통장 가입 기간", r.bank, 17]].map(([l, x, mx]) => `<div><span>${l}</span><div class="sbar"><i style="width:${x / mx * 100}%"></i></div><b>${x}<small>/${mx}</small></b></div>`).join("")}</div>`
+           : `<p class="note">값을 넣으면 점수를 계산하고, 지난 공고 당첨 가점과 비교해 드려요.</p>`}`;
+    const save = () => {
+      MyScore.save({ owner: $("#sOwner").checked, homeless: +$("#sHome").value || 0, family: +$("#sFam").value || 0, account: +$("#sAcc").value || 0, spouse: +$("#sSp").value || 0 });
+      drawMyScore(); drawNotices(); drawScores();
+    };
+    $("#myScore").querySelectorAll("input").forEach(i => i.onchange = save);
+  };
+
+  // ---- 공고 목록 ----
+  const typeTable = (n, my) => {
+    const types = (n.types || []).filter(t => t.excl);
+    if (!types.length) return "";
+    const newPpy = n.ref?.newPpy, hasComp = (n.competition || []).length || (n.scores || []).length;
+    return `<div class="tbl-wrap"><table><tr><th>주택형 (전용)</th><th class="num">공급</th><th class="num">분양가 (최고)</th><th class="num">평당 분양가</th><th class="num">신축 시세 대비</th>${hasComp ? `<th class="num">1순위 경쟁률</th><th class="num">당첨 가점 (최저 / 평균 / 최고)</th>` : ""}</tr>` +
+      types.map(t => {
+        const sc = bestScore(n, t.type), rt = rateOf(n, t.type), mn = sc ? scoreNum(sc.min) : null;
+        const ok = my && mn != null ? (my.total >= mn ? `<span class="badge b-ok">내 점수로 가능</span>` : `<span class="badge b-no">${Math.ceil(mn - my.total)}점 부족</span>`) : "";
+        return `<tr><td>${t.excl}㎡ (${pyeong(t.excl)}평) <span class="note">${esc(String(t.type).trim().replace(/^0+/, ""))}</span></td><td class="num">${t.supply ?? ""}</td><td class="num"><b>${t.price ? won(t.price) : "-"}</b></td>
+        <td class="num">${t.ppy ? won(t.ppy) : "-"}</td><td class="num">${t.ppy && newPpy ? pctHtml((t.ppy / newPpy - 1) * 100) : "-"}</td>
+        ${hasComp ? `<td class="num">${rt ? (rt.short ? `<span class="down">${rt.text}</span>` : rt.text) : "-"}</td><td class="num">${mn != null ? `<b class="score-pill">${sc.min}</b> / ${sc.avg ?? "-"} / ${sc.max ?? "-"} ${ok}` : "-"}</td>` : ""}</tr>`;
+      }).join("") + `</table></div>`;
+  };
+  const drawNotices = () => {
+    const my = MyScore.calc(MyScore.get());
+    const list = visible().filter(n => { const s = applyStatus(n, today); return st.status === "open" ? (s === "open" || s === "soon") : s === st.status; });
+    list.sort((a, b) => st.status === "past" ? (b.dates?.notice || "").localeCompare(a.dates?.notice || "") : (firstOf(a.dates?.special) || firstOf(a.dates?.receipt) || a.dates?.rank1Local || "").localeCompare(firstOf(b.dates?.special) || firstOf(b.dates?.receipt) || b.dates?.rank1Local || ""));
+    if (!list.length) { $("#notices").innerHTML = `<div class="empty">해당하는 공고가 없어요</div>`; return; }
+    $("#notices").innerHTML = list.map(n => {
+      const d = n.dates || {}, s = applyStatus(n, today);
+      const next = noticeEvents(n).find(e => e.date >= today);
+      const t = (n.types || []).filter(x => x.price), prices = t.map(x => x.price), ppy = t.map(x => x.ppy).filter(Boolean);
+      const newPpy = n.ref?.newPpy, vs = ppy.length && newPpy ? (Math.min(...ppy) / newPpy - 1) * 100 : null;
+      const sc = bestScore(n), mn = sc ? Math.min(...(n.scores || []).filter(c => /해당/.test(c.reside || "") && scoreNum(c.min) != null).map(c => scoreNum(c.min))) : null;
+      const rates = t.map(x => rateOf(n, x.type)).filter(r => r && !r.short).map(r => r.v);
+      const badges = [n.kind === "remndr" ? "무순위·잔여" : "", ...Object.entries(RULES).filter(([k]) => n.rules?.[k]).map(([, v]) => v)].filter(Boolean).map(b => `<span class="badge b-new">${b}</span>`).join("");
+      const steps = n.kind === "remndr" ? [["접수", d.receipt], ["당첨 발표", d.winner], ["계약", d.contract]]
+        : [["특별공급", d.special], ["1순위", d.rank1Local], ["2순위", d.rank2Local], ["당첨 발표", d.winner], ["계약", d.contract]];
+      const tl = steps.filter(([, v]) => firstOf(v)).map(([l, v]) => { const date = firstOf(v); const cls = date < today ? "done" : date === today ? "now" : ""; return `<div class="step ${cls}"><div class="k">${l}</div><div class="v">${fmtRange(v)}</div></div>`; }).join("");
+      return `<details class="notice" id="n-${esc(n.id)}">
+        <summary>
+          <div class="n-main">
+            <div class="n-title"><span class="status s-${s}">${STATUS_NAME[s]}</span><b>${esc(n.name)}</b>${badges}</div>
+            <div class="note">${esc(n.ref?.name || n.sido)} · ${n.households ? `${Number(n.households).toLocaleString()}세대` : ""}${next ? ` · 다음: <b class="next">${next.label} ${fmtDate(next.date)}</b>` : ""}</div>
+          </div>
+          <div class="n-facts">
+            <div><span>분양가</span><b>${prices.length ? won(Math.min(...prices)) + (Math.max(...prices) !== Math.min(...prices) ? "~" : "") : "-"}</b></div>
+            <div><span>신축 시세 대비</span><b>${vs != null ? pctHtml(vs) : "-"}</b></div>
+            ${s === "past" || s === "wait" ? `<div><span>1순위 경쟁률</span><b>${rates.length ? `최고 ${Math.max(...rates).toFixed(1)}:1` : (n.competition || []).length ? `<span class="down">미달</span>` : "-"}</b></div>
+            <div><span>최저 가점</span><b>${mn != null && Number.isFinite(mn) ? `<span class="score-pill">${mn}점</span>${my ? (my.total >= mn ? ` <span class="badge b-ok">가능</span>` : "") : ""}` : "-"}</b></div>` : ""}
+          </div>
+        </summary>
+        <div class="n-body">
+          <div class="note">${esc(n.addr || "")}${n.moveIn ? ` · 입주 ${String(n.moveIn).slice(0, 4)}.${String(n.moveIn).slice(4, 6)}` : ""}${n.builder ? ` · ${esc(n.builder)}` : ""} · 모집공고 ${fmtDate(d.notice)}
+            ${n.url ? ` · <a href="${esc(n.url)}" target="_blank" rel="noopener">청약홈 공고 보기</a>` : ""}</div>
+          <div class="timeline">${tl}</div>
+          ${typeTable(n, my)}
+        </div>
+      </details>`;
+    }).join("");
+  };
+
+  // ---- 당첨 가점 모아보기 ----
+  const drawScores = () => {
+    const my = MyScore.calc(MyScore.get());
+    const rows = [];
+    for (const n of visible()) for (const c of n.scores || []) {
+      if (!/해당/.test(c.reside || "")) continue;
+      const mn = scoreNum(c.min); if (mn == null) continue;
+      const t = (n.types || []).find(x => x.type === c.type);
+      rows.push({ n, c, mn, t, rt: rateOf(n, c.type) });
+    }
+    rows.sort((a, b) => (b.n.dates?.winner || "").localeCompare(a.n.dates?.winner || "") || a.mn - b.mn);
+    $("#scoreTbl").innerHTML = rows.length ? `<tr><th>발표</th><th>단지</th><th>지역</th><th class="num">주택형</th><th class="num">분양가</th><th class="num">경쟁률</th><th class="num">최저 가점</th><th class="num">평균</th>${my ? `<th class="num">내 점수 ${my.total}점</th>` : ""}</tr>` +
+      rows.slice(0, 60).map(({ n, c, mn, t, rt }) => `<tr><td>${fmtDate(n.dates?.winner)}</td><td><span class="link" data-notice="${esc(n.id)}">${esc(n.name)}</span></td><td>${esc(n.ref?.name || n.sido)}</td>
+        <td class="num">${t?.excl ? `${t.excl}㎡` : esc(String(c.type).trim())}</td><td class="num">${t?.price ? won(t.price) : "-"}</td><td class="num">${rt ? (rt.short ? `<span class="down">${rt.text}</span>` : rt.text) : "-"}</td>
+        <td class="num"><b class="score-pill">${mn}</b></td><td class="num">${c.avg ?? "-"}</td>${my ? `<td class="num">${my.total >= mn ? `<span class="badge b-ok">가능</span>` : `<span class="note">${Math.ceil(mn - my.total)}점 부족</span>`}</td>` : ""}</tr>`).join("")
+      : `<tr><td class="empty">아직 당첨 가점이 나온 공고가 없어요</td></tr>`;
+  };
+
+  drawCal(); drawDay(); drawMyScore(); drawNotices(); drawScores();
   const segClick = (id, fn) => { $(id).onclick = (e) => { const b = e.target.closest("button"); if (!b) return; $(id).querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); fn(b.dataset.v); }; };
   segClick("#aStatus", (v) => { st.status = v; drawNotices(); });
-  segClick("#aDays", (v) => { st.days = +v; drawEvents(); });
-  segClick("#aSido", (v) => { st.sido = v; drawEvents(); drawNotices(); });
-  $("#aRem").onchange = (e) => { st.remndr = e.target.checked; drawEvents(); drawNotices(); };
-  $("#events").onclick = (e) => {
+  segClick("#aSido", (v) => { st.sido = v; drawCal(); drawDay(); drawNotices(); drawScores(); });
+  $("#aRem").onchange = (e) => { st.remndr = e.target.checked; drawCal(); drawDay(); drawNotices(); drawScores(); };
+  const shift = (k) => { const [y, m] = st.month.split("-").map(Number); const dt = new Date(y, m - 1 + k, 1); st.month = ymd(dt).slice(0, 7); drawCal(); };
+  $("#calPrev").onclick = () => shift(-1); $("#calNext").onclick = () => shift(1);
+  $("#calToday").onclick = () => { st.month = today.slice(0, 7); st.day = today; drawCal(); drawDay(); };
+  $("#cal").onclick = (e) => { const b = e.target.closest("[data-d]"); if (!b) return; st.day = b.dataset.d; if (st.day.slice(0, 7) !== st.month) st.month = st.day.slice(0, 7); drawCal(); drawDay(); };
+  app.addEventListener("click", (e) => {
     const l = e.target.closest("[data-notice]"); if (!l) return;
     const n = all.find(x => x.id === l.dataset.notice); if (!n) return;
     const s = applyStatus(n, today), want = s === "soon" ? "open" : s;
     if (st.status !== want) { st.status = want; $("#aStatus").querySelectorAll("button").forEach(x => x.classList.toggle("on", x.dataset.v === want)); drawNotices(); }
-    document.getElementById(`n-${n.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
+    const el = document.getElementById(`n-${n.id}`); if (el) { el.open = true; el.scrollIntoView({ behavior: "smooth", block: "start" }); }
+  });
 }
 
 // ------------------------------------------------------------------ 화면: 단지 상세
