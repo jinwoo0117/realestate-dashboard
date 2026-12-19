@@ -924,7 +924,7 @@ async function renderNews(app) {
   app.innerHTML = `
     <section class="cards">
       ${indicatorCards(N)}
-      ${card("이번 주 정책 발표", week.filter(i => i.kind === "gov").length + "건", "국토부·금융위·기재부 보도자료")}
+      ${card("이번 주 정책 발표", week.filter(i => i.kind === "gov").length + "건", "국토부 보도자료·정책브리핑")}
       ${card("최근 24시간 소식", N.items.filter(i => isFresh(i, now)).length + "건", `${N.updatedAt} 수집 기준`)}
     </section>
     <div class="news-top">

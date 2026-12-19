@@ -36,6 +36,8 @@ NEWS_QUERIES = ["수도권 아파트", "부동산 대책", "주택담보대출",
 
 RELEVANT = re.compile(r"주택|부동산|아파트|대출|가계부채|DSR|LTV|전세|월세|임대|청약|분양|공급|재건축|재개발|정비사업|"
                       r"신도시|택지|공공주택|주거|집값|보유세|종부세|양도세|취득세|PF")
+# 정부 발표는 대출 일반(소상공인 등)이 많아서 집과 직접 관련된 말만 남겨요
+GOV_RELEVANT = re.compile(r"주택|부동산|아파트|가계대출|가계부채|주담대|전세|월세|임대|청약|신도시|택지|주거|재건축|재개발|정비사업|공시가격|집값|내 집")
 # 해외 부동산·연예 기사는 빼요
 EXCLUDE = re.compile(r"호주|미국|중국|일본|캐나다|영국|뉴질랜드|베트남|두바이|싱가포르|홍콩|뉴욕|연예|배우|가수|아이돌|방송인|子|\(.동치미.\)")
 EXCLUDE_SRC = re.compile(r"스포츠|TV리포트|엔터|연예|톱뉴스|스타|OSEN|마이데일리|텐아시아")
@@ -114,7 +116,7 @@ def collect_gov(log):
             except Exception as e:  # noqa: BLE001
                 log.append(f"{dept} 보도자료 실패 ({url}): {e}")
                 continue
-            kept = [i for i in items if RELEVANT.search(i["title"])]
+            kept = [i for i in items if GOV_RELEVANT.search(i["title"])]
             log.append(f"{dept} 보도자료 {len(items)}건 중 {len(kept)}건 ({url})")
             if items:
                 log.append(f"  예: {items[0]['title'][:40]} / {items[0]['date']} / {items[0]['author']}")
@@ -131,8 +133,9 @@ def collect_gov(log):
         kept = []
         for i in items:
             title = re.sub(r"\s+-\s+[^-]+$", "", i["title"])
-            if RELEVANT.search(title) and not EXCLUDE.search(title):
-                kept.append({**i, "title": title, "kind": "gov", "source": dept, "cat": category(title)})
+            title = re.sub(r"\s+-\s+(전체|정책뉴스|카드/한컷|멀티미디어|뉴스|[ |])+$", "", title)
+            if GOV_RELEVANT.search(title) and not EXCLUDE.search(title):
+                kept.append({**i, "title": title, "kind": "gov", "source": "정책브리핑", "cat": category(title)})
         log.append(f"{dept} 정책브리핑 검색 {len(items)}건 중 {len(kept)}건")
         if items:
             log.append(f"  예: {items[0]['title'][:50]} / {items[0]['source']}")
@@ -216,6 +219,10 @@ def main():
         k = norm(it["title"])
         if not k or k in seen or not it.get("date") or it["date"] < since:
             continue
+        if it["kind"] == "gov" and not GOV_RELEVANT.search(it["title"]):
+            continue
+        if it["kind"] == "gov" and it.get("source") in ("금융위원회", "기획재정부"):  # 예전 저장분 이름 정리
+            it["source"] = "정책브리핑"
         if it["kind"] == "news" and (EXCLUDE.search(it["title"]) or EXCLUDE_SRC.search(it.get("source") or "")):
             continue
         seen.add(k)
