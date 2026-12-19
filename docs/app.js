@@ -392,19 +392,21 @@ async function renderRanking(app) {
 
 // ------------------------------------------------------------------ 화면: 지역 시세 (지도 + 비교 추이)
 
-const regState = { zoom: "수도권", metric: "ppy", area: "전체", sel: null, picked: null, tMetric: "ppy", range: 60 };
-const METRICS = { ppy: "중위 평당가", price: "중위 거래가", yoy: "1년 변화", n: "거래량" };
+const regState = { zoom: "수도권", metric: "vol", area: "전체", sel: null, picked: null, tMetric: "ppy", range: 60 };
+const METRICS = { vol: "거래량 변화", yoy: "가격 1년 변화", ppy: "중위 평당가", price: "중위 거래가", n: "거래량" };
+const DIVERGING = (m) => m === "yoy" || m === "vol";
 
 function regionValue(reg, code, metric, area) {
   if (metric === "yoy") return reg.regions[code]?.yoy ?? null;
+  if (metric === "vol") return reg.regions[code]?.vol ?? null;
   const v = reg.heat[code]?.[area];
   if (!v) return null;
   if (metric === "n") return v[0];
   if (v[0] < 3) return null;
   return metric === "price" ? v[1] : v[2];
 }
-const fmtMetric = (metric, v) => v == null ? "-" : metric === "n" ? v.toLocaleString() + "건" : metric === "yoy" ? (v >= 0 ? "+" : "") + v.toFixed(1) + "%" : won(v);
-const YOY_CUTS = [-6, -3, -1, 1, 3, 6];
+const fmtMetric = (metric, v) => v == null ? "-" : metric === "n" ? v.toLocaleString() + "건" : DIVERGING(metric) ? (v >= 0 ? "+" : "") + v.toFixed(metric === "vol" ? 0 : 1) + "%" : won(v);
+const CUTS = { yoy: [-6, -3, -1, 1, 3, 6], vol: [-30, -15, -5, 5, 15, 30] };
 const YOY_STEPS = ["n3", "n2", "n1", "0", "p1", "p2", "p3"];
 
 async function renderRegions(app, focus) {
@@ -429,7 +431,7 @@ async function renderRegions(app, focus) {
         <div><div class="map-wrap" id="map"></div><div id="scale"></div></div>
         <div class="side" id="side"></div>
       </div>
-      <p class="note" style="margin-top:12px">최근 3개월 거래 기준이에요. 1년 변화는 최근 3개월 중위 평당가를 1년 전 같은 3개월과 비교해요. 거래가 3건 미만인 지역은 회색으로 비워 뒀어요.</p>
+      <p class="note" style="margin-top:12px" id="mapNote"></p>
     </section>
     <section class="panel">
       <div class="row"><h2 style="margin:0">지역 비교 추이</h2><span class="spacer"></span>
@@ -451,10 +453,11 @@ async function renderRegions(app, focus) {
     const codes = Object.keys(map.regions);
     const vals = codes.filter(inZoom).map(c => regionValue(reg, c, st.metric, st.area)).filter(v => v != null).sort((a, b) => a - b);
     let colorOf, scaleHtml = "";
-    if (st.metric === "yoy") {
-      colorOf = (v) => `var(--div-${YOY_STEPS[YOY_CUTS.filter(c => v >= c).length]})`;
+    if (DIVERGING(st.metric)) {
+      const cuts = CUTS[st.metric];
+      colorOf = (v) => `var(--div-${YOY_STEPS[cuts.filter(c => v >= c).length]})`;
       scaleHtml = `<div class="scale">${YOY_STEPS.map(s => `<span class="sw" style="background:var(--div-${s})"></span>`).join("")}</div>
-        <div class="scale-labels"><span>-6% 이하</span><span>-3%</span><span>-1%</span><span>±1%</span><span>+1%</span><span>+3%</span><span>+6% 이상</span></div>`;
+        <div class="scale-labels"><span>${cuts[0]}% 이하</span><span>${st.metric === "vol" ? "거래 감소" : "하락"}</span><span>±${cuts[3]}%</span><span>${st.metric === "vol" ? "거래 증가" : "상승"}</span><span>+${cuts[5]}% 이상</span></div>`;
     } else {
       const cuts = [1, 2, 3, 4, 5, 6].map(k => vals[Math.min(vals.length - 1, Math.floor(k / 7 * vals.length))]);
       colorOf = (v) => `var(--seq-${cuts.filter(c => v >= c).length})`;
@@ -470,16 +473,29 @@ async function renderRegions(app, focus) {
       svg += `<path class="rg${c === st.sel ? " sel" : ""}" data-c="${c}" d="${map.regions[c].d}" fill="${on ? (v != null ? colorOf(v) : "var(--nodata)") : "var(--bg)"}"/>`;
     }
     for (const [s, d] of Object.entries(map.sido)) svg += `<path class="sido" d="${d}"/>`;
-    if (st.zoom !== "수도권") {
-      const fs = Math.max(6, vb[2] / 70);
+    {
+      const zoomed = st.zoom !== "수도권", fs = zoomed ? Math.max(6, vb[2] / 70) : vb[2] / 95;
+      const showVal = DIVERGING(st.metric);
       for (const c of codes.filter(inZoom)) {
-        const nm = regionName(c).replace(/^\S+시 /, "");
-        svg += `<text class="lbl" x="${map.regions[c].c[0]}" y="${map.regions[c].c[1]}" style="font-size:${fs}px;stroke-width:${(fs * 0.22).toFixed(2)}px">${esc(nm)}</text>`;
+        const [x, y] = map.regions[c].c, v = regionValue(reg, c, st.metric, st.area);
+        const sw = `font-size:${fs.toFixed(1)}px;stroke-width:${(fs * 0.22).toFixed(2)}px`;
+        if (zoomed) {
+          const nm = regionName(c).replace(/^\S+시 /, "");
+          svg += `<text class="lbl" x="${x}" y="${showVal ? y - fs * 0.15 : y + fs * 0.35}" style="${sw}">${esc(nm)}</text>`;
+          if (showVal && v != null) svg += `<text class="lbl val" x="${x}" y="${y + fs * 1.05}" style="${sw}">${fmtMetric(st.metric, v)}</text>`;
+        } else if (showVal && v != null && !c.startsWith("11")) {
+          svg += `<text class="lbl val" x="${x}" y="${y + fs * 0.35}" style="${sw}">${fmtMetric(st.metric, v)}</text>`;
+        }
       }
     }
     // 선택한 지역 테두리가 위로 오게
     if (st.sel && map.regions[st.sel]) svg += `<path class="rg sel" d="${map.regions[st.sel].d}" fill="none" style="pointer-events:none"/>`;
     $("#map").innerHTML = svg + "</svg>";
+    const vm = reg.volMonths || [[], []];
+    $("#mapNote").innerHTML = st.metric === "vol"
+      ? `거래량 변화는 ${vm[0].map(ymLabel).join("·")} 거래 수를 1년 전 ${vm[1].map(ymLabel).join("·")}와 비교해요. 이번 달은 신고가 다 들어오지 않아 뺐어요. 수도권 전체 화면에서는 서울 숫자가 겹쳐서 빼 두었으니 '서울'을 눌러 보세요.`
+      : st.metric === "yoy" ? "가격 1년 변화는 최근 3개월 중위 평당가를 1년 전 같은 3개월과 비교해요. 수도권 전체 화면에서는 서울 숫자를 빼 두었어요."
+      : "최근 3개월 거래 기준이에요. 거래가 3건 미만인 지역은 회색으로 비워 뒀어요.";
     $("#scale").innerHTML = scaleHtml;
   }
 
@@ -501,8 +517,10 @@ async function renderRegions(app, focus) {
       <div class="kv">
         <div><div class="k">중위 평당가</div><div class="v">${h && h[0] >= 3 ? won(h[2]) : "-"}</div></div>
         <div><div class="k">중위 거래가</div><div class="v">${h && h[0] >= 3 ? won(h[1]) : "-"}</div></div>
-        <div><div class="k">1년 변화</div><div class="v">${r?.yoy != null ? pctHtml(r.yoy) : "-"}</div></div>
-        <div><div class="k">거래</div><div class="v">${h ? h[0].toLocaleString() + "건" : "-"}</div></div>
+        <div><div class="k">가격 1년 변화</div><div class="v">${r?.yoy != null ? pctHtml(r.yoy) : "-"}</div></div>
+        <div><div class="k">거래 (최근 3개월)</div><div class="v">${h ? h[0].toLocaleString() + "건" : "-"}</div></div>
+        <div><div class="k">거래량 변화</div><div class="v">${r?.vol != null ? pctHtml(r.vol) : "-"}</div></div>
+        <div><div class="k">비교 거래 수</div><div class="v" style="font-size:14px">${r?.volN ? `${r.volN[0].toLocaleString()} ← ${r.volN[1].toLocaleString()}건` : "-"}</div></div>
       </div>
       <h3>중위 평당가 5년 추이</h3>
       <div id="sideChart"></div>
@@ -534,11 +552,11 @@ async function renderRegions(app, focus) {
 
   drawMap(); drawSide(); drawTrend();
   const segClick = (id, fn) => { $(id).onclick = (e) => { const b = e.target.closest("button"); if (!b) return; $(id).querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); fn(b.dataset.v); }; };
-  segClick("#mMetric", (v) => { st.metric = v; $("#mArea").disabled = v === "yoy"; drawMap(); drawSide(); });
+  segClick("#mMetric", (v) => { st.metric = v; $("#mArea").disabled = DIVERGING(v); drawMap(); drawSide(); });
   segClick("#zoom", (v) => { st.zoom = v; if (st.sel && !inZoom(st.sel)) st.sel = null; drawMap(); drawSide(); });
   segClick("#tMetric", (v) => { st.tMetric = v; drawTrend(); });
   segClick("#range", (v) => { st.range = +v; drawTrend(); });
-  $("#mArea").disabled = st.metric === "yoy";
+  $("#mArea").disabled = DIVERGING(st.metric);
   $("#mArea").onchange = (e) => { st.area = reg.buckets[e.target.selectedIndex]; drawMap(); drawSide(); };
   $("#map").onclick = (e) => { const p = e.target.closest("[data-c]"); if (!p) return; st.sel = p.dataset.c === st.sel ? null : p.dataset.c; if (!inZoom(st.sel || "")) { if (st.sel) st.zoom = sidoOf(st.sel); $("#zoom").querySelectorAll("button").forEach(x => x.classList.toggle("on", x.dataset.v === st.zoom)); } drawMap(); drawSide(); };
   $("#map").onmousemove = (e) => {
