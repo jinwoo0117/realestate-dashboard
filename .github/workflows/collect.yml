@@ -9,6 +9,10 @@ on:
         description: "최고가 표를 채울 개월 수 (처음 한 번만, 예: 24). 비워 두면 평소 수집"
         required: false
         default: ""
+      skip:
+        description: "이어받기: 최근 몇 개월을 건너뛸지 (예: 24개월 받은 뒤 나머지는 backfill 36, skip 24)"
+        required: false
+        default: "0"
 
 permissions:
   contents: write
@@ -31,7 +35,7 @@ jobs:
         if: ${{ github.event.inputs.backfill != '' }}
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
-        run: python scripts/collect.py --backfill "${{ github.event.inputs.backfill }}"
+        run: python scripts/collect.py --backfill "${{ github.event.inputs.backfill }}" --skip "${{ github.event.inputs.skip || 0 }}"
 
       - name: 최근 3개월 수집
         env:

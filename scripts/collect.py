@@ -7,6 +7,7 @@ docs/data/latest.json (대시보드용)과 docs/data/max_prices.json (신고가 
     export DATA_GO_KR_KEY=발급받은_일반인증키(Decoding)
     python scripts/collect.py               # 이번 달 + 지난 2달 수집 (매일 실행용)
     python scripts/collect.py --backfill 24 # 처음 한 번: 최근 24개월로 단지별 최고가 표 만들기
+    python scripts/collect.py --backfill 36 --skip 24  # 이어받기: 25~60개월 전
     python scripts/collect.py --mock FILE   # API 없이 XML 파일로 테스트
 """
 
@@ -183,6 +184,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--months", type=int, default=3, help="최근 몇 개월을 수집할지 (기본 3)")
     ap.add_argument("--backfill", type=int, default=0, help="최고가 표만 N개월로 채우기")
+    ap.add_argument("--skip", type=int, default=0, help="backfill 때 최근 몇 개월을 건너뛸지 (이어받기용)")
     ap.add_argument("--mock", help="API 대신 읽을 XML 파일 (테스트용)")
     ap.add_argument("--today", help="기준일 YYYY-MM-DD (테스트용)")
     args = ap.parse_args()
@@ -198,7 +200,9 @@ def main():
     max_prices = load_json(MAX_PRICES, {})
 
     if args.backfill:
-        recs, errors = collect(months_back(args.backfill, today), key, args.mock)
+        months = months_back(args.skip + args.backfill, today)[args.skip:]
+        print(f"최고가 표 채우기: {months[-1]} ~ {months[0]} ({len(months)}개월)")
+        recs, errors = collect(months, key, args.mock)
         update_max_prices(max_prices, recs)
         MAX_PRICES.write_text(json.dumps(max_prices, ensure_ascii=False), encoding="utf-8")
         print(f"최고가 표 {len(max_prices)}개 단지·면적 저장, 오류 {len(errors)}건")
