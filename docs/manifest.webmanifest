@@ -1,6 +1,6 @@
 {
-  "name": "내 집 마련 대시보드",
-  "short_name": "내 집 마련",
+  "name": "집봄 · 수도권 아파트 시세·청약",
+  "short_name": "집봄",
   "description": "수도권 아파트 실거래·청약·자금 계산",
   "lang": "ko",
   "start_url": "./#/",

@@ -361,3 +361,4 @@ nav { margin-bottom: 0; }
 html, body { overflow-x: hidden; }
 @media (max-width: 860px) { .tr-layout { grid-template-columns: minmax(0, 1fr); } .tr-layout > * { min-width: 0; } }
 @media (max-width: 700px) { .timeline { flex-wrap: wrap; row-gap: 8px; } .timeline .step { min-width: 30%; } }
+.h1-sub { font-size: 13px; font-weight: 500; color: var(--muted); margin-left: 6px; }
