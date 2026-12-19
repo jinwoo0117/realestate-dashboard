@@ -886,14 +886,13 @@ const relTime = (s) => {
   if (mins < 60 * 24) return `${Math.round(mins / 60)}시간 전`;
   return `${+s.slice(5, 7)}.${+s.slice(8, 10)}`;
 };
-const isFresh = (it, now) => it.firstSeen && (now - new Date(it.firstSeen.replace(" ", "T") + ":00+09:00")) < 24 * 3600e3;
+const isFresh = (it, now) => (now - new Date(it.date.replace(" ", "T") + ":00+09:00")) < 24 * 3600e3;
 
 function newsItem(it, N, now) {
   return `<div class="news-item">
     <span class="cat-chip c-${it.cat}">${esc(N.categories[it.cat] || "시장")}</span>
     <div class="news-main">
       <a href="${esc(it.link)}" target="_blank" rel="noopener">${esc(it.title)}</a>
-      ${isFresh(it, now) ? `<span class="badge b-new">새 소식</span>` : ""}
       <div class="news-src">${it.kind === "gov" ? `<span class="gov">정부 발표</span> · ` : ""}${esc(it.source || "")} · ${relTime(it.date)}</div>
     </div></div>`;
 }
@@ -926,7 +925,7 @@ async function renderNews(app) {
     <section class="cards">
       ${indicatorCards(N)}
       ${card("이번 주 정책 발표", week.filter(i => i.kind === "gov").length + "건", "국토부·금융위·기재부 보도자료")}
-      ${card("오늘 새 소식", N.items.filter(i => isFresh(i, now)).length + "건", `${N.updatedAt} 기준`)}
+      ${card("최근 24시간 소식", N.items.filter(i => isFresh(i, now)).length + "건", `${N.updatedAt} 수집 기준`)}
     </section>
     <div class="news-top">
       <section class="panel">

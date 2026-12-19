@@ -28,13 +28,17 @@ KEEP_DAYS = 30
 GOV_FEEDS = [
     ("국토교통부", ["https://www.molit.go.kr/dev/board/board_rss.jsp?rss_id=NEWS",
                 "http://www.molit.go.kr/dev/board/board_rss.jsp?rss_id=NEWS"]),
-    ("금융위원회", ["https://www.fsc.go.kr/about/fsc_bbs_rss/?fid=0111"]),
-    ("정책브리핑", ["https://www.korea.kr/rss/pressrelease.xml", "https://www.korea.kr/rss/policy.xml"]),
 ]
+# 부처 사이트 RSS가 막힐 때를 대비해, 정책브리핑(korea.kr)에 올라온 보도자료를 뉴스 검색으로도 찾아요.
+GOV_SEARCH = [("국토교통부", "국토교통부 site:korea.kr"), ("금융위원회", "금융위원회 대출 site:korea.kr"),
+              ("기획재정부", "기획재정부 부동산 site:korea.kr")]
 NEWS_QUERIES = ["수도권 아파트", "부동산 대책", "주택담보대출", "아파트 청약", "전세 시장", "재건축 재개발"]
 
 RELEVANT = re.compile(r"주택|부동산|아파트|대출|가계부채|DSR|LTV|전세|월세|임대|청약|분양|공급|재건축|재개발|정비사업|"
                       r"신도시|택지|공공주택|주거|집값|보유세|종부세|양도세|취득세|PF")
+# 해외 부동산·연예 기사는 빼요
+EXCLUDE = re.compile(r"호주|미국|중국|일본|캐나다|영국|뉴질랜드|베트남|두바이|싱가포르|홍콩|뉴욕|연예|배우|가수|아이돌|방송인|子|\(.동치미.\)")
+EXCLUDE_SRC = re.compile(r"스포츠|TV리포트|엔터|연예|톱뉴스|스타|OSEN|마이데일리|텐아시아")
 CATEGORIES = [  # 위에서부터 먼저 맞는 것 하나
     ("loan", "대출·금리", r"대출|금리|DSR|LTV|가계부채|주담대|스트레스|은행"),
     ("supply", "청약·공급", r"청약|분양|공급|신도시|택지|공공주택|입주|착공|인허가"),
@@ -50,11 +54,15 @@ ECOS_SERIES = [
 ]
 
 
+import http.cookiejar
+OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+
 def get(url, tries=3):
     for i in range(tries):
         try:
             req = urllib.request.Request(url, headers=UA)
-            with urllib.request.urlopen(req, timeout=20) as r:
+            with OPENER.open(req, timeout=20) as r:  # 쿠키를 받아야 넘어가는 사이트(국토부)가 있어요
                 return r.read()
         except Exception as e:  # noqa: BLE001 - 어떤 오류든 다시 시도
             err = e
@@ -114,16 +122,34 @@ def collect_gov(log):
                 src = dept if dept != "정책브리핑" else (i["author"] or dept)
                 out.append({**i, "kind": "gov", "source": src, "cat": category(i["title"])})
             break
+    for dept, q in GOV_SEARCH:
+        try:
+            items = list(parse_rss(get(gnews_url(q, "30d"))))
+        except Exception as e:  # noqa: BLE001
+            log.append(f"{dept} 정책브리핑 검색 실패: {e}")
+            continue
+        kept = []
+        for i in items:
+            title = re.sub(r"\s+-\s+[^-]+$", "", i["title"])
+            if RELEVANT.search(title) and not EXCLUDE.search(title):
+                kept.append({**i, "title": title, "kind": "gov", "source": dept, "cat": category(title)})
+        log.append(f"{dept} 정책브리핑 검색 {len(items)}건 중 {len(kept)}건")
+        if items:
+            log.append(f"  예: {items[0]['title'][:50]} / {items[0]['source']}")
+        out += kept
     return out
+
+
+def gnews_url(q, when="7d"):
+    return "https://news.google.com/rss/search?" + urllib.parse.urlencode(
+        {"q": f"{q} when:{when}", "hl": "ko", "gl": "KR", "ceid": "KR:ko"})
 
 
 def collect_news(log):
     out = []
     for q in NEWS_QUERIES:
-        url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
-            {"q": q + " when:7d", "hl": "ko", "gl": "KR", "ceid": "KR:ko"})
         try:
-            items = list(parse_rss(get(url)))
+            items = list(parse_rss(get(gnews_url(q))))
         except Exception as e:  # noqa: BLE001
             log.append(f"뉴스 '{q}' 실패: {e}")
             continue
@@ -133,7 +159,7 @@ def collect_news(log):
             src = i["source"]
             if src and title.endswith(" - " + src):
                 title = title[: -len(src) - 3]
-            if not RELEVANT.search(title):
+            if not RELEVANT.search(title) or EXCLUDE.search(title) or EXCLUDE_SRC.search(src or ""):
                 continue
             out.append({**i, "title": title, "kind": "news", "cat": category(title)})
             n += 1
@@ -189,6 +215,8 @@ def main():
     for it in fresh + old.get("items", []):
         k = norm(it["title"])
         if not k or k in seen or not it.get("date") or it["date"] < since:
+            continue
+        if it["kind"] == "news" and (EXCLUDE.search(it["title"]) or EXCLUDE_SRC.search(it.get("source") or "")):
             continue
         seen.add(k)
         prev = next((o for o in old.get("items", []) if norm(o["title"]) == k), None)
