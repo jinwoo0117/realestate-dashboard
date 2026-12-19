@@ -1599,7 +1599,7 @@ async function renderExplore(app, sggArg) {
     </section>`;
   $("#xS").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; st.sido = b.dataset.v; st.sgg = ""; st.dong = ""; renderExplore(app); };
   $("#xG").onchange = (e) => { location.hash = `#/explore/${e.target.value}`; };
-  const [C, R, A] = await Promise.all([load(`complex/${st.sgg}.json`).catch(() => ({})), load("regions.json").catch(() => null), load("apply.json").catch(() => null)]);
+  const [C, R, A, S] = await Promise.all([load(`complex/${st.sgg}.json`).catch(() => ({})), load("regions.json").catch(() => null), load("apply.json").catch(() => null), load("supply.json").catch(() => null)]);
   const list = Object.entries(C).map(([cid, c]) => {
     const ar = Object.entries(c.areas || {}).sort((a, b) => b[1].n - a[1].n)[0];
     if (!ar) return null;
@@ -1630,11 +1630,7 @@ async function renderExplore(app, sggArg) {
       `<tr><td>${cLink(t.sgg, t.cid, t.apt)}<div class="note">${esc(t.dong)} · ${t.area}㎡</div></td><td class="num"><b>${won(t.price)}</b></td><td class="num"><span class="up">+${won(t.price - t.prevTop)}</span> <span class="note">(${((t.price / t.prevTop - 1) * 100).toFixed(1)}%)</span></td><td class="num">${t.date.slice(2).replace(/-/g, ".")}</td></tr>`).join("")
       : `<tr><td class="empty">최근 3개월 신고가가 없어요</td></tr>`;
     const notices = (A?.notices || []).filter(n => String(n.sgg || "") === st.sgg);
-    $("#xSup").innerHTML = `
-      <div class="xkv"><span>${esc(name)} 청약 공고 (보관분)</span><b>${notices.length}건</b></div>
-      <div class="xkv"><span>보관 기간 거래된 단지</span><b>${L.length.toLocaleString()}곳</b></div>
-      <div class="xkv"><span>2020년 이후 준공 단지</span><b>${L.filter(x => (x.built || 0) >= 2020).length}곳</b></div>
-      <p class="note" style="margin-top:10px">미분양, 준공·입주 물량, 외지인(다른 지역 사람) 매입 비율은 통계청 KOSIS 자료로 붙일 예정이에요. 키가 등록되면 이 칸에 자동으로 나와요.</p>`;
+    renderSupply($("#xSup"), S, st.sgg, name, notices.length, L);
     const sorters = { n: (a, b) => b.n - a.n, last: (a, b) => b.last[0] - a.last[0], drop: (a, b) => (a.last[0] / a.peak[0]) - (b.last[0] / b.peak[0]), built: (a, b) => (b.built || 0) - (a.built || 0), jr: (a, b) => (b.jr ?? -1) - (a.jr ?? -1) };
     const rows = [...L].sort(sorters[st.sort]);
     $("#xList").innerHTML = rows.length ? `<tr><th>단지</th><th class="num">입주</th><th class="num">대표 면적</th><th class="num">역대 최고</th><th class="num">최근 거래</th><th class="num">최고 대비</th><th class="num">전세가율</th><th class="num">거래 수</th></tr>` +
@@ -1648,6 +1644,55 @@ async function renderExplore(app, sggArg) {
   $("#xD").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; st.dong = b.dataset.v; st.shown = 50; $("#xD").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); draw(); };
   $("#xSort").onchange = (e) => { st.sort = e.target.value; st.shown = 50; draw(); };
   draw();
+}
+
+
+// 지역 수급 (KOSIS 통계값)
+function renderSupply(el, S, sgg, name, nNotice, L) {
+  const sido = sgg.slice(0, 2), sidoNm = sidoOf(sgg);
+  const kv = (k, v, h = "") => `<div class="xkv"><span>${k}${h ? `<div class="note">${h}</div>` : ""}</span><b>${v}</b></div>`;
+  const ym = (m) => m ? `${m.slice(2, 4)}.${m.slice(4)}` : "-";
+  if (!S || !(S.unsold || S.buyers || S.completion)) {
+    el.innerHTML = kv(`${esc(name)} 청약 공고 (보관분)`, nNotice + "건") + kv("2020년 이후 준공 단지", L.filter(x => (x.built || 0) >= 2020).length + "곳") +
+      `<p class="note">미분양·준공 물량·외지인 매입 통계는 다음 자동 수집 때 채워져요.</p>`;
+    return;
+  }
+  const U = S.unsold, B = S.buyers, Cm = S.completion;
+  const u = U?.data?.[sgg], us = U?.data?.[sido], ui = u ? u.length - 1 : -1;
+  const uLast = u?.[ui], u3 = u?.[ui - 3], u12 = u?.[ui - 12];
+  const cityNote = U?.cityLevel?.[sgg] ? `${esc(U.cityLevel[sgg])} 전체 숫자예요 (구별 통계 없음)` : "";
+  const b = B?.data?.[sgg], sum3 = (arr, k) => arr ? arr.slice(-3).reduce((s, x) => s + (x?.[k] || 0), 0) : 0;
+  const bt = sum3(b, 0), bOut = bt - sum3(b, 1), bSeoul = sum3(b, 3);
+  const bPrev = b ? b.slice(-15, -12) : null, bpt = bPrev ? bPrev.reduce((s, x) => s + (x?.[0] || 0), 0) : 0, bpOut = bpt - (bPrev ? bPrev.reduce((s, x) => s + (x?.[1] || 0), 0) : 0);
+  const c = Cm?.data?.[sido], c12 = c ? c.slice(-12).reduce((s, x) => s + (x || 0), 0) : null, cPrev12 = c && c.length >= 24 ? c.slice(-24, -12).reduce((s, x) => s + (x || 0), 0) : null;
+  const pct = (a, t) => t ? (a / t * 100).toFixed(1) + "%" : "-";
+  el.innerHTML =
+    `<div class="seg" id="supT" style="margin-bottom:8px"><button class="on" data-v="u">미분양</button><button data-v="b">외지인 매입</button><button data-v="c">아파트 준공 (${sidoNm})</button></div>
+     <div id="supC"></div>` +
+    kv("미분양", uLast != null ? uLast.toLocaleString() + "호" : "-", `${ym(U?.months?.[ui])} 기준${u3 != null ? ` · 3달 전 ${u3.toLocaleString()}호` : ""}${u12 != null ? ` · 1년 전 ${u12.toLocaleString()}호` : ""}${cityNote ? " · " + cityNote : ""}`) +
+    kv("외지인 매입 비율", bt ? pct(bOut, bt) : "-", bt ? `최근 3달 아파트 매매 ${bt.toLocaleString()}건 중 다른 시군구 사람이 산 비율${bpt ? ` · 1년 전 ${pct(bpOut, bpt)}` : ""}${sido !== "11" ? ` · 서울 사람 ${pct(bSeoul, bt)}` : ""}` : "통계 없음") +
+    kv(`${sidoNm} 아파트 준공 (최근 12달)`, c12 != null ? c12.toLocaleString() + "호" : "-", c12 != null ? `준공 = 입주가 시작되는 물량에 가까워요${cPrev12 ? ` · 그 전 12달 ${cPrev12.toLocaleString()}호` : ""} · 시도 단위 통계` : "") +
+    kv(`${esc(name)} 청약 공고 (보관분)`, nNotice + "건") +
+    `<p class="note" style="margin-top:8px">통계값이에요 (실거래 한 건 한 건이 아님). 출처: ${esc(S.source || "통계청 KOSIS")}. 공표가 1~2달 늦어요.</p>`;
+  const draw = (k) => {
+    const box = $("#supC");
+    if (k === "u") {
+      if (!u) { box.innerHTML = `<div class="empty">이 지역 미분양 통계가 없어요</div>`; return; }
+      lineChart(box, { xs: U.months, height: 180, label: "미분양 추이", series: [{ name: "미분양", color: SERIES[0], values: u }], yFmt: (v) => Math.round(v).toLocaleString(), zeroBase: true,
+        tipRows: (i) => `<div>미분양 ${u[i] != null ? u[i].toLocaleString() + "호" : "-"}</div>${us?.[i] != null ? `<div class="note">${sidoNm} 전체 ${us[i].toLocaleString()}호</div>` : ""}` });
+    } else if (k === "b") {
+      if (!b) { box.innerHTML = `<div class="empty">이 지역 매입자 거주지 통계가 없어요</div>`; return; }
+      const r = b.map(x => x && x[0] >= 5 ? (x[0] - (x[1] || 0)) / x[0] * 100 : null);
+      lineChart(box, { xs: B.months, height: 180, label: "외지인 매입 비율", series: [{ name: "외지인 비율", color: SERIES[0], values: r }], yFmt: (v) => Math.round(v) + "%",
+        tipRows: (i) => b[i] ? `<div>외지인 ${r[i] != null ? r[i].toFixed(1) + "%" : "-"}</div><div class="note">전체 ${b[i][0]}건 · 같은 시군구 ${b[i][1] ?? "-"} · 서울 ${b[i][3] ?? "-"}</div>` : `<div class="note">통계 없음</div>` });
+    } else {
+      if (!c) { box.innerHTML = `<div class="empty">준공 통계가 없어요</div>`; return; }
+      lineChart(box, { xs: Cm.months, height: 180, label: "아파트 준공", series: [{ name: "준공", color: SERIES[0], values: c }], yFmt: (v) => Math.round(v).toLocaleString(), zeroBase: true,
+        tipRows: (i) => `<div>${sidoNm} 아파트 준공 ${c[i] != null ? c[i].toLocaleString() + "호" : "-"}</div>` });
+    }
+  };
+  draw("u");
+  $("#supT").onclick = (e) => { const bt2 = e.target.closest("button"); if (!bt2) return; $("#supT").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === bt2)); draw(bt2.dataset.v); };
 }
 
 // ------------------------------------------------------------------ 위쪽 시장 요약 띠

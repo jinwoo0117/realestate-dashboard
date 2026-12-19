@@ -21,7 +21,7 @@ def get(**q):
     url = API + "?" + urllib.parse.urlencode(q)
     for i in range(3):
         try:
-            with urllib.request.urlopen(url, timeout=60) as r:
+            with urllib.request.urlopen(url, timeout=150) as r:
                 d = json.loads(r.read().decode("utf-8", "replace"))
             if isinstance(d, dict) and d.get("err"):
                 raise RuntimeError(f"KOSIS err {d.get('err')}: {d.get('errMsg')}")
@@ -30,6 +30,18 @@ def get(**q):
             err = e
             time.sleep(3 * (i + 1))
     raise err
+
+
+def get_range(months, chunk, **q):
+    rows = []
+    for i in range(0, len(months), chunk):
+        part = months[i:i + chunk]
+        t0 = time.time()
+        got = get(startPrdDe=part[0], endPrdDe=part[-1], **q)
+        rows += got
+        print(f"  {q.get('tblId')} {part[0]}~{part[-1]}: {len(got)}줄, {time.time() - t0:.0f}초", flush=True)
+        time.sleep(1)
+    return rows
 
 
 def months_back(n, end=None):
@@ -56,8 +68,7 @@ def match_codes(sido, name):
 
 
 def unsold(months):
-    rows = get(orgId="116", tblId="DT_MLTM_2082", itmId="ALL", objL1="ALL", objL2="ALL", prdSe="M",
-               startPrdDe=months[0], endPrdDe=months[-1])
+    rows = get_range(months, 6, orgId="116", tblId="DT_MLTM_2082", itmId="ALL", objL1="ALL", objL2="ALL", prdSe="M")
     data, city_level = {}, {}
     for r in rows:
         sido = SIDO_FULL.get(r.get("C1_NM", ""))
@@ -82,12 +93,7 @@ def unsold(months):
 
 def buyers(months):
     # 40,000셀 제한 → 12개월씩, 호수 항목만
-    rows = []
-    for i in range(0, len(months), 12):
-        part = months[i:i + 12]
-        rows += get(orgId="408", tblId="DT_408_2006_S0065", itmId="13103114449T1", objL1="ALL", objL2="ALL", prdSe="M",
-                    startPrdDe=part[0], endPrdDe=part[-1])
-        time.sleep(1)
+    rows = get_range(months, 3, orgId="408", tblId="DT_408_2006_S0065", itmId="13103114449T1", objL1="ALL", objL2="ALL", prdSe="M")
     # 시도 C1 코드 찾기 → 그 아래(코드가 시도 코드로 시작) 지역만
     sido_c1 = {}
     for r in rows:
@@ -135,8 +141,7 @@ def buyers(months):
 
 
 def completion(months):
-    rows = get(orgId="116", tblId="DT_MLTM_5373", itmId="ALL", objL1="ALL", objL2="ALL", objL3="ALL", objL4="ALL", prdSe="M",
-               startPrdDe=months[0], endPrdDe=months[-1])
+    rows = get_range(months, 6, orgId="116", tblId="DT_MLTM_5373", itmId="ALL", objL1="ALL", objL2="ALL", objL3="ALL", objL4="ALL", prdSe="M")
     best = {}
     for r in rows:
         s = SIDO_FULL.get(r.get("C1_NM", ""))
@@ -172,18 +177,34 @@ def main():
         print("KOSIS_KEY 없음: 수급 통계 건너뜀")
         return
     months = months_back(args.months + 2)  # 공표가 1~2달 늦어서 넉넉히
-    out = dict(old)
+    out, ok = dict(old), 0
     for name, fn in (("unsold", unsold), ("buyers", buyers), ("completion", completion)):
+        prev = old.get(name) or {}
+        have = set(prev.get("months") or [])
+        # 이미 받은 달은 건너뛰고, 최근 4달(수정·늦은 공표)만 다시 받음
+        need = [m for m in months if m not in have or m in months[-4:]]
         try:
-            d = fn(months)
-            # 값이 하나도 없는 끝 달은 잘라냄
-            last = max((i for i, m in enumerate(d["months"]) if any((v[i] if not isinstance(v[i], list) else v[i][0]) is not None for v in d["data"].values())), default=-1)
-            d["months"] = d["months"][:last + 1]
-            d["data"] = {k: v[:last + 1] for k, v in d["data"].items()}
-            out[name] = d
-            print(f"수급 {name}: 지역 {len(d['data'])}곳, {d['months'][0] if d['months'] else '-'}~{d['months'][-1] if d['months'] else '-'}")
-        except Exception as e:
+            d = fn(need)
+        except Exception as e:  # noqa: BLE001
             print(f"수급 {name} 실패: {e}")
+            continue
+        merged = {}
+        for src in (prev, d):
+            for k, vals in (src.get("data") or {}).items():
+                for m, v in zip(src.get("months") or [], vals):
+                    if v is not None:
+                        merged.setdefault(k, {})[m] = v
+        all_m = [m for m in months if any(m in v for v in merged.values())]
+        d["months"] = all_m
+        d["data"] = {k: [v.get(m) for m in all_m] for k, v in merged.items()}
+        if prev.get("cityLevel") or d.get("cityLevel"):
+            d["cityLevel"] = {**(prev.get("cityLevel") or {}), **(d.get("cityLevel") or {})}
+        out[name] = d
+        ok += 1
+        print(f"수급 {name}: 지역 {len(d['data'])}곳, {all_m[0] if all_m else '-'}~{all_m[-1] if all_m else '-'} (이번에 {len(need)}달 요청)")
+    if not ok:
+        print("수급 통계를 하나도 못 받았어요. 예전 자료를 그대로 둬요.")
+        return
     out["checkedAt"] = dt.datetime.now().isoformat(timespec="seconds")
     out["source"] = "통계청 KOSIS (국토교통부 미분양주택현황보고·주택건설실적통계, 한국부동산원 부동산거래현황)"
     os.makedirs(args.store, exist_ok=True)

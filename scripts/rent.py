@@ -94,7 +94,7 @@ def main():
                     rows += [r for r in json.load(f)["rows"] if r[0] in failed]
             save(store, ym, rows)
             print(f"전월세 {ym}: {len(rows)}건")
-        for ym in [m for m in months[args.recent:] if not path_of(store, ym).exists()][:args.fill_limit]:
+        for ym in [m for m in months[args.recent:] if not path_of(store, m).exists()][:args.fill_limit]:
             rows, failed = fetch(ym, key, errors)
             if failed:
                 print(f"전월세 {ym}: 실패 지역 {len(failed)}곳이라 저장 안 함 (다음에 다시)")
