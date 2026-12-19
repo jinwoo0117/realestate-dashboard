@@ -131,5 +131,25 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .rank-list div { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
 .rank-list div:last-child { border-bottom: none; }
 .rank-list span:last-child { font-variant-numeric: tabular-nums; color: var(--muted); }
+/* 청약 */
+.ev-date { font-size: 13px; font-weight: 600; margin: 14px 0 4px; }
+.ev-date:first-child { margin-top: 0; }
+.ev-date span { color: var(--muted); font-weight: 400; margin-left: 4px; }
+.ev { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; flex-wrap: wrap; }
+.ev-label { font-size: 12px; background: var(--chip); border-radius: 6px; padding: 2px 8px; min-width: 92px; text-align: center; }
+.notice { padding: 18px 0; border-bottom: 1px solid var(--line); }
+.notice:first-child { padding-top: 4px; }
+.notice:last-child { border-bottom: none; }
+.notice h3.nm { font-size: 16px; color: var(--text); margin: 0; font-weight: 600; }
+.status { font-size: 12px; font-weight: 600; border-radius: 6px; padding: 2px 8px; background: var(--chip); }
+.status.s-open { background: var(--ink); color: var(--surface); }
+.status.s-soon { background: color-mix(in srgb, var(--series-2) 18%, transparent); color: var(--series-2); }
+.timeline { display: flex; gap: 0; margin: 14px 0; overflow-x: auto; }
+.timeline .step { flex: 1; min-width: 92px; border-top: 3px solid var(--line); padding-top: 6px; margin-right: 4px; }
+.timeline .step.done { border-color: var(--faint); }
+.timeline .step.now { border-color: var(--series-2); }
+.timeline .step .k { font-size: 11px; color: var(--muted); }
+.timeline .step .v { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.timeline .step.done .v { color: var(--muted); font-weight: 500; }
 footer.note { max-width: 1180px; margin: 0 auto; padding: 0 24px 40px; }
 @media (max-width: 640px) { .bar-row { grid-template-columns: 90px 1fr 56px; } header, main { padding-left: 16px; padding-right: 16px; } }

@@ -44,6 +44,13 @@ jobs:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
         run: python scripts/collect.py --store store
 
+      - name: 청약 공고 수집 (청약홈)
+        if: ${{ github.event.inputs.deploy_only != 'true' }}
+        continue-on-error: true
+        env:
+          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+        run: python scripts/apply.py --store store
+
       - name: 보관 자료 저장
         if: ${{ always() && github.event.inputs.deploy_only != 'true' }}
         run: |

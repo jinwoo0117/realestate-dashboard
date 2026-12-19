@@ -48,6 +48,48 @@ def dump(path, obj):
     path.write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
 
+def match_sgg(addr, sido):
+    """공급 위치 주소에서 시군구 코드를 찾는다. 못 찾으면 None."""
+    if not addr:
+        return None
+    a = addr.replace(" ", "")
+    best = None
+    for code, name in REGIONS.items():
+        if code in LEGACY or sido_of(code) != sido:
+            continue
+        if name.replace(" ", "") in a and (best is None or len(name) > len(REGIONS[best])):
+            best = code
+    return best
+
+
+def build_apply(store, out, regions_out, today):
+    p = store / "apply.json"
+    if not p.exists():
+        dump(out / "apply.json", {"updatedAt": None, "notices": []})
+        return
+    src = json.loads(p.read_text(encoding="utf-8"))
+    rows = []
+    for n in src["notices"].values():
+        sgg = match_sgg(n.get("addr"), n.get("sido"))
+        n["sgg"] = sgg
+        ref = regions_out.get(sgg) if sgg else None
+        ref_key = sgg if ref else n.get("sido")
+        ref = regions_out.get(ref_key) or {}
+        n["ref"] = {"key": ref_key, "name": ref.get("name", ref_key), "newPpy": (ref.get("newPpy") or [0, None])[1]}
+        for t in n.get("types", []):
+            try:
+                excl = float(str(t.get("type") or "").lstrip("0")[:6].rstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ") or 0)
+            except ValueError:
+                excl = 0
+            t["excl"] = round(excl, 2) if excl else None
+            price = int(str(t.get("price") or 0).replace(",", "") or 0)
+            t["price"] = price or None
+            t["ppy"] = round(price / (excl / PYEONG)) if price and excl else None
+        rows.append(n)
+    rows.sort(key=lambda n: (n.get("dates", {}).get("notice") or ""), reverse=True)
+    dump(out / "apply.json", {"updatedAt": src.get("updatedAt"), "today": today, "notices": rows})
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--store", default="store")
@@ -90,6 +132,8 @@ def main():
     trades_by_base = defaultdict(list)
     reg_month = defaultdict(lambda: defaultdict(lambda: [[], []]))  # region -> ym -> [prices, pyeong prices]
     heat = defaultdict(lambda: defaultdict(lambda: [[], []]))  # sgg -> bucket -> [prices, pyeong]
+    new_ppy = defaultdict(list)  # 준공 5년 이내 아파트의 최근 3개월 평당가
+    new_since = today_d.year - 5
 
     for ym, rows in data:
         for r in rows:
@@ -117,6 +161,9 @@ def main():
                 for key in (sgg, sido_of(sgg), "수도권"):
                     reg_month[key][ym][0].append(price)
                     reg_month[key][ym][1].append(ppy)
+                if ym in recent and (r[C["built"]] or 0) >= new_since:
+                    for key in (sgg, sido_of(sgg), "수도권"):
+                        new_ppy[key].append(ppy)
                 if ym in recent:
                     for b in (bucket_of(area), "전체"):
                         for key in (sgg, sido_of(sgg), "수도권"):
@@ -211,7 +258,8 @@ def main():
         vol = round((n_now / n_ago - 1) * 100, 1) if n_ago >= 10 else None
         yoy = round((now_v / ago_v - 1) * 100, 1) if now_v and ago_v else None
         regions_out[key] = {
-            "name": REGIONS.get(key, key), "sido": sido_of(key) if key in REGIONS else key, "yoy": yoy, "vol": vol, "volN": [n_now, n_ago],
+            "name": REGIONS.get(key, key), "sido": sido_of(key) if key in REGIONS else key, "yoy": yoy, "vol": vol,
+            "newPpy": [len(new_ppy[key]), med(new_ppy[key])] if new_ppy.get(key) else None, "volN": [n_now, n_ago],
             "m": [[ym, len(mm[ym][0]), med(mm[ym][0]), med(mm[ym][1])] if ym in mm else [ym, 0, None, None]
                   for ym in all_months_asc],
         }
@@ -219,6 +267,7 @@ def main():
     dump(out / "regions.json", {"months": all_months_asc, "buckets": ["전체"] + [b[0] for b in BUCKETS],
                                 "regions": regions_out, "heat": heat_out,
                                 "volMonths": [sorted(full), sorted(full_ago)]})
+    build_apply(store, out, regions_out, today)
     print(f"집계 완료: 최근 거래 {len(latest_rows)}건, 단지 {len(complexes)}개, 순위 {len(ranking)}줄, "
           f"보관 {len(months)}개월")
 

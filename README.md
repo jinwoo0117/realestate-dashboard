@@ -4,6 +4,7 @@
 GitHub Pages로 대시보드를 보여줘요. 파이썬 표준 라이브러리만 써서 추가 설치가 필요 없어요.
 
 ## 화면
+- **청약**: 다가오는 30일 청약 일정, 수도권 아파트·무순위 공고(일정, 주택형별 분양가, 신축 시세 대비, 경쟁률·당첨 가점)
 - **홈**: 내 관심 목록 요약, 오늘 새로 올라온 거래·신고가·해제, 지역별 거래량, 실거래 목록
 - **관심 목록**: 관심 지역과 단지를 직접 골라요 (이 브라우저에 저장). 어느 화면에서든 ☆로 추가 가능
 - **최고점 대비 하락률**: 단지·면적별 보관 기간 최고가와 최근 3개월 중위가 비교
@@ -14,6 +15,8 @@ GitHub Pages로 대시보드를 보여줘요. 파이썬 표준 라이브러리�
 - `scripts/regions.py` 수도권 시군구 코드 (2026년 화성·인천 개편 반영, 옛 코드도 과거 거래용으로 포함)
 - `scripts/collect.py` 수집기. 월별 원자료를 `store/archive/YYYYMM.json.gz`에 쌓아요.
   매번 최근 3개월은 다시 받고, 최근 60개월 중 빠진 달은 최신 달부터 채워요. 하루 호출 한도에 걸리면 다음 날 이어서 받아요.
+- `scripts/apply.py` 청약홈 API로 수도권 분양 공고·주택형·경쟁률·당첨가점 수집 (`store/apply.json`)
+- `scripts/make_map.py` 시군구 경계 지도(docs/map.json) 생성. 행정구역이 바뀔 때만 실행
 - `scripts/build.py` 원자료로 화면용 집계 파일(`latest.json`, `regions.json`, `ranking.json`, `complexes.json`, `complex/*.json`)을 만들어요.
 - `docs/` 대시보드 화면 (index.html, app.js, style.css)
 - `.github/workflows/collect.yml` 매일 오전 6시 30분(KST) 수집 → 원자료는 `data` 브랜치에 저장 → Pages로 배포
