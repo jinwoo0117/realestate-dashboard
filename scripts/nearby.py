@@ -57,20 +57,24 @@ def build(osm, schools, complexes):
     sch = [(s["lat"], s["lng"], s["level"], s["name"], s["sgg"]) for s in schools if s.get("lat") and s.get("lng")]
     sgrid = Grid(sch, 0.02)
 
-    def area_of(lat, lng):  # 가장 가까운 학교의 시군구 = 그 점이 있는 시군구로 봄
-        best = min(sgrid.near(lat, lng, 2), key=lambda s: dist((lat, lng), s), default=None)
-        if best is None or dist((lat, lng), best) > 4000:
-            return None
-        return fam(best[4])
+    def area_of(lat, lng):  # 가까운 학교 4곳의 시군구 = 그 점이 있을 만한 시군구 (경계 근처는 여러 곳)
+        near = sorted(sgrid.near(lat, lng, 2), key=lambda s: dist((lat, lng), s))[:4]
+        return {fam(s[4]) for s in near if dist((lat, lng), s) <= 4000}
 
     by_fam = defaultdict(lambda: defaultdict(list))  # 시군구 묶음 → 이름 → 점들
     for nm, lat, lng, is_area in osm.get("apts", []):
-        f = area_of(lat, lng)
-        if not f:
-            continue
-        for key in {norm(nm), norm_bld(nm)}:
-            if len(key) >= 2:
-                by_fam[f][key].append((lat, lng, is_area, nm))
+        for f in area_of(lat, lng):
+            for key in {norm(nm), norm_bld(nm)}:
+                if len(key) >= 2:
+                    by_fam[f][key].append((lat, lng, is_area, nm))
+    grams = {}
+
+    def bg(k):
+        if k not in grams:
+            grams[k] = {k[i:i + 2] for i in range(len(k) - 1)}
+        return grams[k]
+
+    digits = lambda k: re.findall(r"\d+", k)  # noqa: E731
 
     stations = [(s[1], s[2], s[0], s[3]) for s in osm.get("stations", [])]
     stgrid = Grid(stations, 0.02)
@@ -81,10 +85,21 @@ def build(osm, schools, complexes):
             continue
         names = by_fam.get(fam(sgg), {})
         cands = list(names.get(key, []))
-        if not cands and len(key) >= 4:
-            hits = [k for k in names if len(k) >= 4 and (key in k or k in key)]
-            if len(hits) <= 4:
+        if not cands and len(key) >= 3:
+            hits = [k for k in names if len(k) >= 3 and (key in k or k in key) and digits(k) == digits(key)]
+            if len(hits) <= 3:
                 cands = [p for k in hits for p in names[k]]
+        if not cands and len(key) >= 4:  # 글자 두 개씩 겹치는 정도로 비슷한 이름 (단지 번호는 같아야)
+            kb, dk, best = bg(key), digits(key), (0, None)
+            for k in names:
+                if digits(k) != dk:
+                    continue
+                o = bg(k)
+                sc = 2 * len(kb & o) / (len(kb) + len(o) or 1)
+                if sc > best[0]:
+                    best = (sc, k)
+            if best[0] >= 0.72:
+                cands = list(names[best[1]])
         if not cands:
             continue
         areas = [p for p in cands if p[2]] or cands
