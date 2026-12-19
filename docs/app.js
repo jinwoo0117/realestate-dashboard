@@ -496,6 +496,7 @@ async function renderRegions(app, focus) {
         <select id="mMore"><option value="">다른 지표…</option>${Object.entries(METRICS).slice(4).map(([k, l]) => `<option value="${k}"${k === st.metric ? " selected" : ""}>${l}</option>`).join("")}</select>
         <span class="spacer"></span>
         ${seg("zoom", ["수도권", "서울", "경기", "인천"].map(v => [v, v]), st.zoom)}
+        <label class="note reg-toggle"><input type="checkbox" id="regOn"${st.regOn ? " checked" : ""}> 토허구역 빗금 표시</label>
       </div>
       <div class="row">
         <span class="note">기간</span>${seg("mPeriod", [["30", "최근 30일 vs 직전 30일"], ["90", "최근 3개월 vs 직전 3개월"]], st.period)}
@@ -546,6 +547,11 @@ async function renderRegions(app, focus) {
     for (const c of codes) {
       const v = regionValue(reg, c, st.metric, st.area), on = inZoom(c);
       svg += `<path class="rg${c === st.sel ? " sel" : ""}" data-c="${c}" d="${map.regions[c].d}" fill="${on ? (v != null ? colorOf(v) : "var(--nodata)") : "var(--bg)"}"/>`;
+    }
+    if (st.regOn) {
+      const today = ymd(new Date());
+      svg += `<defs><pattern id="regHatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="var(--text)" stroke-width="1.6" opacity=".55"/></pattern></defs>`;
+      for (const c of codes) if (inZoom(c) && regZones("toheo", c, today).length) svg += `<path d="${map.regions[c].d}" fill="url(#regHatch)" style="pointer-events:none"/>`;
     }
     for (const [s, d] of Object.entries(map.sido)) svg += `<path class="sido" d="${d}"/>`;
     {
@@ -653,6 +659,7 @@ async function renderRegions(app, focus) {
   $("#mMore").onchange = (e) => { if (!e.target.value) return; st.metric = e.target.value; $("#mMetric").querySelectorAll("button").forEach(x => x.classList.remove("on")); drawMap(); drawSide(); };
   segClick("#mPeriod", (v) => { st.period = v; drawMap(); drawSide(); });
   segClick("#zoom", (v) => { st.zoom = v; if (st.sel && !inZoom(st.sel)) st.sel = null; drawMap(); drawSide(); });
+  $("#regOn").onchange = (e) => { st.regOn = e.target.checked; drawMap(); };
   segClick("#tMetric", (v) => { st.tMetric = v; drawTrend(); });
   segClick("#range", (v) => { st.range = +v; drawTrend(); });
   if ($("#realChk")) $("#realChk").onchange = (e) => { st.real = e.target.checked; drawTrend(); };
@@ -960,7 +967,7 @@ async function renderComplex(app, sgg, cid) {
   app.innerHTML = `
     <div class="row"><button class="btn" onclick="history.back()">← 뒤로</button></div>
     <section class="panel">
-      <div class="row" style="margin-bottom:4px"><h2 style="margin:0">${esc(c.apt)}</h2>${starC(meta)}<span class="spacer"></span><a class="btn" id="toMoney" href="#/money/${esc(sgg)}">이 가격으로 자금 계산</a></div>
+      <div class="row" style="margin-bottom:4px"><h2 style="margin:0">${esc(c.apt)}</h2>${starC(meta)}${regBadges(sgg, false)}<span class="spacer"></span><a class="btn" id="toMoney" href="#/money/${esc(sgg)}">이 가격으로 자금 계산</a></div>
       <div class="note">${esc(regionName(sgg))} ${esc(c.dong)} ${esc(c.jibun)}${c.built ? ` · ${c.built}년 준공` : ""} · <span class="link" data-go="#/regions/${esc(sgg)}">${esc(regionName(sgg))} 시세 보기</span></div>
     </section>
     <section class="panel" id="cGeo"></section>
@@ -1146,11 +1153,53 @@ async function renderNewsBrief(el) { // 홈 화면 위쪽에 정책 발표 몇 �
     ${gov.map(it => newsItem(it, N, now)).join("")}</section>`;
 }
 
+// ------------------------------------------------------------------ 규제 지역 자료 (토지거래허가구역·규제지역·외국인 허가제)
+// 공식 오픈API가 없어 정부 발표를 보고 손으로 정리해요. 새 발표가 나오면 REG_DATA만 고치면 계산기·지도·단지 화면이 함께 바뀌어요.
+// 시군구 단위로 단순화했어요(일부 동만 지정된 곳은 연표에만 적어요).
+const GG12 = ["41290", "41210", "41131", "41133", "41135", "41111", "41115", "41117", "41173", "41465", "41430", "41450"];
+const GG3 = ["41463", "41597", "41310"];
+const SEOUL_ALL = ["11110", "11140", "11170", "11200", "11215", "11230", "11260", "11290", "11305", "11320", "11350", "11380", "11410", "11440", "11470", "11500", "11530", "11545", "11560", "11590", "11620", "11650", "11680", "11710", "11740"];
+const REG_DATA = {
+  asOf: "2026-12-19",
+  layers: {
+    toheo: { label: "토지거래허가구역", short: "토허", color: "var(--reg-toheo)", mean: "아파트를 사려면 구청 허가를 받아야 하고, 산 사람이 정해진 기간(보통 2년) 안에 직접 들어가 살아야 해요. 전세 끼고 사기(갭투자)가 막혀요.",
+      zones: [
+        { codes: [...SEOUL_ALL, ...GG12], what: "아파트(아파트로 바뀌는 연립·다세대 포함)", from: "2025-10-20", to: "2027-06-30", note: "2026-12-17 6개월 연장 의결(원래 2026-12-31까지)" },
+        { codes: GG3, what: "아파트", from: "2026-07-05", to: "2027-12-31", note: "경기도 지정" },
+      ] },
+    reg: { label: "규제지역 (투기과열지구·조정대상지역)", short: "규제", color: "var(--reg-reg)", mean: "대출(LTV)이 40%로 줄고, 다주택자 세금이 무거워지며, 청약·전매 제한이 엄격해져요. 정부가 반년마다 유지할지 검토해요.",
+      zones: [
+        { codes: [...SEOUL_ALL, ...GG12], what: "투기과열지구 + 조정대상지역", from: "2025-10-16", to: null, note: "2026-12-17 유지 결정" },
+        { codes: GG3, what: "투기과열지구 + 조정대상지역", from: "2026-07-01", to: null, note: "2026-12-17 유지 결정" },
+      ] },
+    foreign: { label: "외국인 주택 거래 허가제", short: "외국인", color: "var(--reg-foreign)", mean: "외국인이 주택을 살 때 허가를 받고 4개월 안에 입주해 2년 이상 살아야 해요. 내국인에게는 해당하지 않아요.",
+      zones: [
+        { codes: [...SEOUL_ALL, "28125", "28155", "28177", "28185", "28200", "28237", "28245", "28275", "28290",
+          "41111", "41113", "41115", "41117", "41131", "41133", "41135", "41171", "41173", "41192", "41194", "41196", "41210", "41220", "41271", "41273", "41281", "41285", "41287", "41290", "41310", "41360", "41370", "41390", "41410", "41430", "41450", "41461", "41463", "41465", "41480", "41550", "41570", "41591", "41593", "41595", "41597", "41610", "41650"],
+          what: "외국인의 주택 거래", from: "2025-08-26", to: "2027-08-25", note: "2026-08 1년 연장. 인천 제물포구는 옛 중구 지역만" },
+      ] },
+  },
+  // 연표: [날짜, 종류(지정·연장·해제·유지), 지역, 내용, 출처 링크]
+  timeline: [
+    ["2020-06-23", "지정", "서울 송파 잠실·강남 삼성·청담·대치동", "국제교류복합지구 주변 토지거래허가구역 지정", ""],
+    ["2021-04-27", "지정", "서울 압구정·여의도·목동·성수", "재건축 단지 주변 토지거래허가구역 지정 (서울시)", ""],
+    ["2023-01-05", "해제", "서울·경기 대부분", "1·3 대책: 강남3구·용산만 남기고 규제지역 해제", ""],
+    ["2025-02-13", "해제", "서울 잠실·삼성·대치·청담", "서울시, 아파트 291곳 토지거래허가구역 해제", ""],
+    ["2025-03-24", "지정", "서울 강남3구·용산 전체", "아파트 전체 토지거래허가구역 지정 (3월 19일 발표)", ""],
+    ["2025-08-26", "지정", "서울·인천·경기 대부분", "외국인 주택 거래 허가제 시행 (1년)", ""],
+    ["2025-10-16", "지정", "서울 전역 · 경기 12곳", "10·15 대책: 투기과열지구·조정대상지역 지정", "https://www.mt.co.kr/estate/2025/10/15/2025101508131672772"],
+    ["2025-10-20", "지정", "서울 전역 · 경기 12곳", "아파트 토지거래허가구역 지정 (2026년 말까지)", "https://www.mt.co.kr/estate/2025/10/15/2025101508131672772"],
+    ["2026-07-01", "지정", "화성 동탄구 · 용인 기흥구 · 구리시", "규제지역 지정, 7월 5일부터 토지거래허가구역 (2027년 말까지)", "https://biz.sbs.co.kr/amp/article/20000319701"],
+    ["2026-08-26", "연장", "서울·인천·경기 대부분", "외국인 주택 거래 허가제 1년 연장 (2027-08-25까지)", "https://www.korea.kr/news/customizedNewsView.do?newsId=148970419"],
+    ["2026-12-17", "연장", "서울 전역 · 경기 12곳", "토지거래허가구역 6개월 연장 (2027-01-01 ~ 06-30), 규제지역 유지, 용산정비창 주변 1년 연장", "https://www.intn.co.kr/news/articleView.html?idxno=3001106"],
+  ],
+};
+const regZones = (layer, code, day = ymd(new Date())) => REG_DATA.layers[layer].zones.filter(z => z.codes.includes(String(code)) && z.from <= day && (!z.to || day <= z.to));
+
 // ------------------------------------------------------------------ 화면: 자금·대출 계산기
 // 규칙은 2026-12-19 기준으로 정리했어요. 바뀌면 이 블록만 고치면 돼요.
 const RULES_AS_OF = "2026-12-19";
-const REG_GG = new Set(["41290", "41210", "41131", "41133", "41135", "41111", "41115", "41117", "41173", "41465", "41430", "41450", // 10·15 대책 12곳
-  "41463", "41597", "41310"]); // 2026-07-01 추가: 용인 기흥, 화성 동탄, 구리
+const REG_GG = new Set([...GG12, ...GG3]); // 규제지역 경기 15곳 (REG_DATA와 같은 목록)
 const REGULATED = { has: (c) => String(c).startsWith("11") || REG_GG.has(String(c)) }; // 서울 전역 + 경기 15곳
 const HOLD = { none: "무주택", first: "무주택 · 생애최초", one: "1주택 (기존 집 처분 조건)", multi: "2주택 이상" };
 
@@ -1891,7 +1940,7 @@ const NAV_GROUPS = {
   market: [["trades", "#/trades", "실거래"], ["regions", "#/regions", "지역 지도"], ["map", "#/map", "단지 지도"], ["explore", "#/explore", "지역 탐색"], ["top", "#/top", "랭킹"], ["ranking", "#/ranking", "고점 대비 하락"]],
   apply: [["apply", "#/apply", "청약 일정·경쟁률"]],
   mine: [["money", "#/money", "자금·대출 계산"], ["rent", "#/rent", "전월세 갱신"], ["schools", "#/schools", "학교"], ["terms", "#/terms", "용어 사전"]],
-  news: [["news", "#/news", "뉴스·정책"], ["eras", "#/eras", "정권별 집값"]],
+  news: [["news", "#/news", "뉴스·정책"], ["reg", "#/reg", "규제 지역"], ["eras", "#/eras", "정권별 집값"]],
 };
 const PAGE_GROUP = Object.fromEntries(Object.entries(NAV_GROUPS).flatMap(([g, items]) => items.map(([p]) => [p, g])));
 PAGE_GROUP.c = "market";
@@ -2579,6 +2628,65 @@ async function renderEras(app) {
   app.querySelectorAll(".era-tbl tr[data-id]").forEach(tr => tr.onclick = () => pick(tr.dataset.id));
 }
 
+// ------------------------------------------------------------------ 화면: 규제 지역 (토허·규제지역 지도와 연표)
+const regMapState = { layer: "toheo", sel: "" };
+async function renderReg(app) {
+  const [map, N] = await Promise.all([fetch("map.json").then(r => r.json()), load("news.json").catch(() => null)]);
+  const st = regMapState, today = ymd(new Date());
+  const L = REG_DATA.layers, codes = Object.keys(map.regions);
+  const cnt = (k) => codes.filter(c => regZones(k, c, today).length).length;
+  const nextEnd = Object.values(L).flatMap(l => l.zones).filter(z => z.to && z.to >= today).map(z => z.to).sort()[0];
+  const dday = nextEnd ? Math.ceil((new Date(nextEnd) - new Date(today)) / 864e5) : null;
+  const recent = (N?.items || []).filter(i => /토지거래허가|토허|규제지역|조정대상|투기과열/.test(i.title)).slice(0, 6);
+  app.innerHTML = `
+    <section class="cards">
+      ${card("토지거래허가구역", cnt("toheo") + "곳", "시군구 기준 · 아파트 살 때 허가")}
+      ${card("규제지역", cnt("reg") + "곳", "투기과열지구 + 조정대상지역")}
+      ${card("가장 가까운 만료", nextEnd ? nextEnd.replaceAll("-", ".") : "-", dday != null ? `D-${dday} · 그 전에 연장·해제 발표가 나와요` : "")}
+      ${card("외국인 허가제", cnt("foreign") + "곳", "외국인이 집 살 때만 해당")}
+    </section>
+    <section class="panel">
+      <div class="row"><h2 style="margin:0">지금 어디가 묶여 있나</h2><span class="spacer"></span>
+        <div class="seg" id="regLayer">${Object.entries(L).map(([k, l]) => `<button class="${k === st.layer ? "on" : ""}" data-v="${k}">${l.short === "규제" ? "규제지역" : l.short === "토허" ? "토허구역" : "외국인 허가제"}</button>`).join("")}</div></div>
+      <div class="reg-grid"><div id="regMap" class="map-wrap reg-map"></div><div id="regSide"></div></div>
+      <p class="note">${REG_DATA.asOf} 기준 · 시군구 단위로 단순하게 칠했어요(일부 동만 지정된 곳은 아래 연표에 적었어요). 출처: 국토교통부·서울시·경기도 발표(연표의 링크). 계약 전에는 꼭 <a href="https://www.eum.go.kr" target="_blank" rel="noopener">토지이음</a>에서 주소로 다시 확인하세요.</p>
+    </section>
+    <section class="panel">
+      <h2>지정·해제 연표 <span class="tag">사실</span></h2>
+      <ol class="reg-time">${[...REG_DATA.timeline].reverse().map(([d, k, where, what, src]) => `<li><span class="rt-d">${d.replaceAll("-", ".")}</span><span class="badge rt-${k === "해제" ? "off" : k === "지정" ? "on" : "keep"}">${k}</span><div><b>${esc(where)}</b><p>${esc(what)}${src ? ` <a href="${src}" target="_blank" rel="noopener">출처</a>` : ""}</p></div></li>`).join("")}</ol>
+    </section>
+    <section class="panel">
+      <h2>최근 관련 소식 <span class="note">뉴스 수집에서 자동으로 골라요</span></h2>
+      ${recent.length ? recent.map(it => newsItem(it, N, new Date())).join("") : `<div class="empty">최근 토허·규제지역 관련 소식이 없어요</div>`}
+      <p class="note">새 지정·해제 발표가 보이면 이 화면의 지도와 연표를 고쳐야 해요. 화면 숫자는 ${REG_DATA.asOf} 기준이에요.</p>
+    </section>`;
+  const draw = () => {
+    const lay = L[st.layer];
+    let svg = `<svg viewBox="0 0 ${map.w} ${map.h}" role="img" aria-label="${esc(lay.label)} 지도">`;
+    for (const c of codes) { const on = regZones(st.layer, c, today).length; svg += `<path class="rg${c === st.sel ? " sel" : ""}" data-c="${c}" d="${map.regions[c].d}" fill="${on ? lay.color : "var(--nodata)"}"/>`; }
+    for (const d of Object.values(map.sido)) svg += `<path class="sido" d="${d}"/>`;
+    if (st.sel && map.regions[st.sel]) svg += `<path class="rg sel" d="${map.regions[st.sel].d}" fill="none" style="pointer-events:none"/>`;
+    $("#regMap").innerHTML = svg + "</svg>";
+    $("#regMap").querySelectorAll(".rg").forEach(p => p.onclick = () => { st.sel = p.dataset.c; draw(); });
+    const c = st.sel;
+    $("#regSide").innerHTML = `
+      <div class="reg-legend"><span><i style="background:${lay.color}"></i>${esc(lay.label)}</span><span><i style="background:var(--nodata)"></i>해당 없음</span></div>
+      <p class="reg-mean"><b>쉽게 말하면</b>${esc(lay.mean)}</p>
+      ${c ? `<h3 style="margin-top:14px">${esc(regionName(c))}</h3>${regBadges(c, true)}` : `<p class="note">지도에서 지역을 누르면 그곳에 걸린 규제를 모두 보여줘요.</p>`}
+      <p class="note"><a href="#/terms">용어 사전</a>에서 토지거래허가구역·규제지역을 더 쉽게 볼 수 있어요.</p>`;
+  };
+  draw();
+  $("#regLayer").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; st.layer = b.dataset.v; $("#regLayer").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); draw(); };
+}
+// 지역 하나에 걸린 규제 표시 (단지 상세·규제 지도에서 같이 씀)
+function regBadges(code, detail) {
+  const today = ymd(new Date()), rows = [];
+  for (const [k, l] of Object.entries(REG_DATA.layers)) for (const z of regZones(k, code, today)) rows.push([k, l, z]);
+  if (!rows.length) return detail ? `<p class="note">지금 걸린 규제가 없어요 (비규제지역).</p>` : "";
+  if (!detail) return `<span class="reg-pills">${rows.filter(r => r[0] !== "foreign").map(([k, l, z]) => `<a class="reg-pill rp-${k}" href="#/reg" title="${esc(l.label)} · ${z.from}부터${z.to ? ` ${z.to}까지` : ""}">${k === "toheo" ? "토허구역 · 실거주 의무" : "규제지역 · LTV 40%"}</a>`).join("")}</span>`;
+  return `<ul class="reg-list">${rows.map(([k, l, z]) => `<li><span class="reg-dot" style="background:${l.color}"></span><div><b>${esc(l.label)}</b><div class="note">${esc(z.what)} · ${z.from.replaceAll("-", ".")}부터 ${z.to ? z.to.replaceAll("-", ".") + "까지" : "(기한 없음, 반기마다 검토)"}${z.note ? ` · ${esc(z.note)}` : ""}</div></div></li>`).join("")}</ul>`;
+}
+
 async function route() {
   hideTip();
   const h = location.hash.replace(/^#\/?/, "");
@@ -2599,6 +2707,7 @@ async function route() {
     else if (page === "guide") renderGuide(app);
     else if (page === "terms") renderTerms(app);
     else if (page === "eras") await renderEras(app);
+    else if (page === "reg") await renderReg(app);
     else if (page === "ranking") await renderRanking(app);
     else if (page === "regions") await renderRegions(app, a);
     else if (page === "c") await renderComplex(app, a, b);
