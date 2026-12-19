@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "30 21 * * *"   # 매일 오전 6시 30분(KST). 8시 브리핑 전에 끝나요.
   workflow_dispatch:         # Actions 탭에서 손으로도 실행 가능
+    inputs:
+      deploy_only:
+        description: "수집 없이 화면만 다시 배포 (true/false)"
+        required: false
+        default: "false"
 
 permissions:
   contents: write
@@ -34,12 +39,13 @@ jobs:
             || mkdir -p store
 
       - name: 실거래가 수집 (최근 3개월 + 빠진 과거 달 채우기)
+        if: ${{ github.event.inputs.deploy_only != 'true' }}
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
         run: python scripts/collect.py --store store
 
       - name: 보관 자료 저장
-        if: always()
+        if: ${{ always() && github.event.inputs.deploy_only != 'true' }}
         run: |
           cd store
           [ -d archive ] || exit 0

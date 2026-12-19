@@ -118,10 +118,10 @@ def main():
                     reg_month[key][ym][0].append(price)
                     reg_month[key][ym][1].append(ppy)
                 if ym in recent:
-                    b = bucket_of(area)
-                    for key in (sgg, sido_of(sgg), "수도권"):
-                        heat[key][b][0].append(price)
-                        heat[key][b][1].append(ppy)
+                    for b in (bucket_of(area), "전체"):
+                        for key in (sgg, sido_of(sgg), "수도권"):
+                            heat[key][b][0].append(price)
+                            heat[key][b][1].append(ppy)
 
     # 4) latest.json
     week_ago = (today_d - timedelta(days=7)).strftime("%Y-%m-%d")
@@ -192,14 +192,24 @@ def main():
     # 6) 지역 추이와 히트맵
     all_months_asc = sorted(months)
     regions_out = {}
+    # 1년 변화: 최근 3개월 중위 평당가 vs 1년 전 같은 3개월
+    rec_list = sorted(recent)
+    ago_list = [f"{int(m[:4]) - 1}{m[4:]}" for m in rec_list]
+
+    def pooled(mm, yms):
+        xs = [v for ym in yms if ym in mm for v in mm[ym][1]]
+        return statistics.median(xs) if len(xs) >= 10 else None
+
     for key, mm in reg_month.items():
+        now_v, ago_v = pooled(mm, rec_list), pooled(mm, ago_list)
+        yoy = round((now_v / ago_v - 1) * 100, 1) if now_v and ago_v else None
         regions_out[key] = {
-            "name": REGIONS.get(key, key), "sido": sido_of(key) if key in REGIONS else key,
+            "name": REGIONS.get(key, key), "sido": sido_of(key) if key in REGIONS else key, "yoy": yoy,
             "m": [[ym, len(mm[ym][0]), med(mm[ym][0]), med(mm[ym][1])] if ym in mm else [ym, 0, None, None]
                   for ym in all_months_asc],
         }
     heat_out = {key: {b: [len(v[0]), med(v[0]), med(v[1])] for b, v in bs.items()} for key, bs in heat.items()}
-    dump(out / "regions.json", {"months": all_months_asc, "buckets": [b[0] for b in BUCKETS],
+    dump(out / "regions.json", {"months": all_months_asc, "buckets": ["전체"] + [b[0] for b in BUCKETS],
                                 "regions": regions_out, "heat": heat_out})
     print(f"집계 완료: 최근 거래 {len(latest_rows)}건, 단지 {len(complexes)}개, 순위 {len(ranking)}줄, "
           f"보관 {len(months)}개월")

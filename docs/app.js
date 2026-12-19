@@ -181,14 +181,14 @@ async function renderHome(app) {
     </section>
     <section class="panel">
       <h2>지역별 거래량 (최근 30일, 계약일 기준)</h2>
-      <div class="row" id="barTabs">${["", "서울", "경기", "인천"].map(v => `<button class="tab${v === homeState.barSido ? " on" : ""}" data-v="${v}">${v || "시도별"}</button>`).join("")}</div>
+      <div class="row"><div class="seg" id="barTabs">${["", "서울", "경기", "인천"].map(v => `<button class="tab${v === homeState.barSido ? " on" : ""}" data-v="${v}">${v || "시도별"}</button>`).join("")}</div></div>
       <div class="bars" id="bars"></div>
     </section>
     <section class="panel">
       <h2>실거래 목록</h2>
-      <div class="row" id="viewTabs">
+      <div class="row"><div class="seg" id="viewTabs">
         ${[["new", "오늘 새로 올라온 거래"], ["high", "신고가"], ["all", "전체"], ["cancel", "해제"]].map(([v, l]) => `<button class="tab${v === homeState.view ? " on" : ""}" data-v="${v}">${l}</button>`).join("")}
-      </div>
+      </div></div>
       <div class="row">
         <select id="fSido"><option value="">수도권 전체</option>${["서울", "경기", "인천"].map(s => `<option${s === homeState.sido ? " selected" : ""}>${s}</option>`).join("")}</select>
         <select id="fRegion"></select>
@@ -196,7 +196,7 @@ async function renderHome(app) {
         <input type="search" id="fApt" placeholder="아파트 이름 검색" value="${esc(homeState.q)}">
       </div>
       <div class="tbl-wrap"><table id="tbl"></table></div>
-      <button class="btn" id="more" hidden style="margin-top:10px">더 보기</button>
+      <button class="btn" id="more" hidden style="margin-top:12px">더 보기</button>
     </section>`;
   renderBars(); fillRegionSelect(); renderTable();
   $("#barTabs").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; homeState.barSido = b.dataset.v; $("#barTabs").querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === b)); renderBars(); };
@@ -390,90 +390,167 @@ async function renderRanking(app) {
   $("#rMore").onclick = () => { st.shown += 100; draw(); };
 }
 
-// ------------------------------------------------------------------ 화면: 지역 시세 (추이 차트 + 히트맵)
+// ------------------------------------------------------------------ 화면: 지역 시세 (지도 + 비교 추이)
 
-const regState = { picked: null, metric: "ppy", range: 60, heatSido: "서울", heatMetric: "ppy" };
+const regState = { zoom: "수도권", metric: "ppy", area: "전체", sel: null, picked: null, tMetric: "ppy", range: 60 };
+const METRICS = { ppy: "중위 평당가", price: "중위 거래가", yoy: "1년 변화", n: "거래량" };
+
+function regionValue(reg, code, metric, area) {
+  if (metric === "yoy") return reg.regions[code]?.yoy ?? null;
+  const v = reg.heat[code]?.[area];
+  if (!v) return null;
+  if (metric === "n") return v[0];
+  if (v[0] < 3) return null;
+  return metric === "price" ? v[1] : v[2];
+}
+const fmtMetric = (metric, v) => v == null ? "-" : metric === "n" ? v.toLocaleString() + "건" : metric === "yoy" ? (v >= 0 ? "+" : "") + v.toFixed(1) + "%" : won(v);
+const YOY_CUTS = [-6, -3, -1, 1, 3, 6];
+const YOY_STEPS = ["n3", "n2", "n1", "0", "p1", "p2", "p3"];
 
 async function renderRegions(app, focus) {
   app.innerHTML = `<section class="panel"><div class="empty">불러오는 중…</div></section>`;
-  const reg = await load("regions.json");
+  const [reg, map] = await Promise.all([load("regions.json"), fetch("map.json").then(r => r.json())]);
   const st = regState;
-  if (!st.picked) {
-    const w = Watch.get().regions.filter(c => reg.regions[c]);
-    st.picked = w.length ? w.slice(0, 3) : ["수도권"];
-  }
-  if (focus && reg.regions[focus] && !st.picked.includes(focus)) st.picked = [...st.picked.slice(-2), focus];
-  const metricName = { ppy: "중위 평당가", price: "중위 거래가", n: "거래량" };
-  const opts = ["수도권", "서울", "경기", "인천"].map(k => `<option value="${k}">${k} 전체</option>`).join("") +
-    ["서울", "경기", "인천"].map(s => `<optgroup label="${s}">` + Object.keys(reg.regions).filter(c => /^\d+$/.test(c) && sidoOf(c) === s).sort((a, b) => regionName(a).localeCompare(regionName(b), "ko")).map(c => `<option value="${c}">${esc(regionName(c))}</option>`).join("") + `</optgroup>`).join("");
+  const watched = Watch.get().regions.filter(c => reg.regions[c]);
+  if (!st.picked) st.picked = watched.length ? watched.slice(0, 3) : ["수도권"];
+  if (focus && reg.regions[focus]) { st.sel = focus; if (/^\d+$/.test(focus)) st.zoom = sidoOf(focus); }
+  if (!st.sel && watched.find(c => /^\d+$/.test(c))) st.sel = watched.find(c => /^\d+$/.test(c));
+
+  const seg = (id, items, cur) => `<div class="seg" id="${id}">${items.map(([v, l]) => `<button class="${v === cur ? "on" : ""}" data-v="${v}">${l}</button>`).join("")}</div>`;
   app.innerHTML = `
     <section class="panel">
-      <h2>지역별 시세 추이</h2>
       <div class="row">
-        <div class="chips" id="chips"></div>
-        <select id="addR"><option value="">비교할 지역 추가 (최대 3곳)…</option>${opts}</select>
+        ${seg("mMetric", Object.entries(METRICS), st.metric)}
+        <select id="mArea">${reg.buckets.map(b => `<option${b === st.area ? " selected" : ""}>${b === "전체" ? "면적 전체" : b}</option>`).join("")}</select>
         <span class="spacer"></span>
-        <div id="metricTabs">${Object.entries(metricName).map(([k, l]) => `<button class="tab${k === st.metric ? " on" : ""}" data-v="${k}">${l}</button>`).join(" ")}</div>
-        <select id="range">${[[12, "1년"], [36, "3년"], [60, "5년"]].map(([v, l]) => `<option value="${v}"${v === st.range ? " selected" : ""}>${l}</option>`).join("")}</select>
+        ${seg("zoom", ["수도권", "서울", "경기", "인천"].map(v => [v, v]), st.zoom)}
       </div>
-      <div class="legend" id="legend"></div>
-      <div id="trend"></div>
-      <p class="note">평당가 = 거래가 ÷ 전용면적(평). 가장 최근 달은 신고가 다 들어오지 않아 거래량이 적게 보여요.</p>
+      <div class="map-layout">
+        <div><div class="map-wrap" id="map"></div><div id="scale"></div></div>
+        <div class="side" id="side"></div>
+      </div>
+      <p class="note" style="margin-top:12px">최근 3개월 거래 기준이에요. 1년 변화는 최근 3개월 중위 평당가를 1년 전 같은 3개월과 비교해요. 거래가 3건 미만인 지역은 회색으로 비워 뒀어요.</p>
     </section>
     <section class="panel">
-      <h2>지역 × 면적 히트맵 (최근 3개월)</h2>
-      <div class="row">
-        <div id="heatSido">${["서울", "경기", "인천"].map(s => `<button class="tab${s === st.heatSido ? " on" : ""}" data-v="${s}">${s}</button>`).join(" ")}</div>
-        <span class="spacer"></span>
-        <div id="heatMetric">${[["ppy", "중위 평당가"], ["price", "중위 거래가"], ["n", "거래량"]].map(([k, l]) => `<button class="tab${k === st.heatMetric ? " on" : ""}" data-v="${k}">${l}</button>`).join(" ")}</div>
+      <div class="row"><h2 style="margin:0">지역 비교 추이</h2><span class="spacer"></span>
+        ${seg("tMetric", [["ppy", "중위 평당가"], ["price", "중위 거래가"], ["n", "거래량"]], st.tMetric)}
+        ${seg("range", [[12, "1년"], [36, "3년"], [60, "5년"]], st.range)}
       </div>
-      <div class="tbl-wrap"><table class="heat" id="heat"></table></div>
-      <div class="heat-scale" id="heatScale"></div>
-      <p class="note">지역 이름을 누르면 위 추이 차트에 추가돼요. 거래가 3건 미만인 칸은 비워 뒀어요.</p>
+      <div class="row"><div class="chips" id="chips"></div><select id="addR"><option value="">지역 추가 (최대 3곳)…</option></select></div>
+      <div id="trend"></div>
+      <p class="note">가장 최근 달은 신고가 다 들어오지 않아 거래량이 적게 보여요.</p>
     </section>`;
 
-  const drawTrend = () => {
-    $("#chips").innerHTML = st.picked.map((c, i) => `<span class="chip"><i style="background:${SERIES[i]}"></i>${esc(reg.regions[c]?.name || c)} ${/^\d+$/.test(c) || ["서울", "경기", "인천", "수도권"].includes(c) ? starR(c) : ""}<button data-rm="${esc(c)}" title="빼기">×</button></span>`).join("");
-    const xs = reg.months.slice(-st.range);
-    const idx = (m) => m.slice(-st.range);
-    const pick = { ppy: (r) => r[3], price: (r) => r[2], n: (r) => r[1] }[st.metric];
-    const series = st.picked.map((c, i) => ({ name: reg.regions[c]?.name || c, color: SERIES[i], values: idx(reg.regions[c]?.m || []).map(r => (st.metric !== "n" && r[1] < 3) ? null : pick(r)) }));
-    $("#legend").innerHTML = series.length > 1 ? series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("") : "";
-    const fmt = st.metric === "n" ? (v) => v.toLocaleString() : eokShort;
-    lineChart($("#trend"), {
-      xs, series, zeroBase: st.metric === "n", label: `${metricName[st.metric]} 추이`, yFmt: fmt,
-      tipRows: (i) => st.picked.map((c, k) => { const r = idx(reg.regions[c]?.m || [])[i]; return r ? `<div><span class="k" style="background:${SERIES[k]}"></span>${esc(series[k].name)}: ${st.metric === "n" ? r[1] + "건" : won(st.metric === "ppy" ? r[3] : r[2]) + ` <span class="note">(${r[1]}건)</span>`}</div>` : ""; }).join(""),
+  const opts = ["수도권", "서울", "경기", "인천"].map(k => `<option value="${k}">${k} 전체</option>`).join("") +
+    ["서울", "경기", "인천"].map(s => `<optgroup label="${s}">` + Object.keys(reg.regions).filter(c => /^\d+$/.test(c) && sidoOf(c) === s).sort((a, b) => regionName(a).localeCompare(regionName(b), "ko")).map(c => `<option value="${c}">${esc(regionName(c))}</option>`).join("") + `</optgroup>`).join("");
+  $("#addR").innerHTML += opts;
+
+  const inZoom = (code) => st.zoom === "수도권" || sidoOf(code) === st.zoom;
+
+  function drawMap() {
+    const codes = Object.keys(map.regions);
+    const vals = codes.filter(inZoom).map(c => regionValue(reg, c, st.metric, st.area)).filter(v => v != null).sort((a, b) => a - b);
+    let colorOf, scaleHtml = "";
+    if (st.metric === "yoy") {
+      colorOf = (v) => `var(--div-${YOY_STEPS[YOY_CUTS.filter(c => v >= c).length]})`;
+      scaleHtml = `<div class="scale">${YOY_STEPS.map(s => `<span class="sw" style="background:var(--div-${s})"></span>`).join("")}</div>
+        <div class="scale-labels"><span>-6% 이하</span><span>-3%</span><span>-1%</span><span>±1%</span><span>+1%</span><span>+3%</span><span>+6% 이상</span></div>`;
+    } else {
+      const cuts = [1, 2, 3, 4, 5, 6].map(k => vals[Math.min(vals.length - 1, Math.floor(k / 7 * vals.length))]);
+      colorOf = (v) => `var(--seq-${cuts.filter(c => v >= c).length})`;
+      scaleHtml = vals.length ? `<div class="scale">${[0, 1, 2, 3, 4, 5, 6].map(k => `<span class="sw" style="background:var(--seq-${k})"></span>`).join("")}</div>
+        <div class="scale-labels"><span>${fmtMetric(st.metric, vals[0])}</span><span>${METRICS[st.metric]}${st.metric === "n" ? "" : " · 진할수록 높음"}</span><span>${fmtMetric(st.metric, vals[vals.length - 1])}</span></div>` : "";
+    }
+    const box = st.zoom === "수도권" ? [0, 0, map.w, map.h] : map.boxes[st.zoom];
+    const pad = st.zoom === "수도권" ? 0 : 14;
+    const vb = [box[0] - pad, box[1] - pad, box[2] + pad * 2, box[3] + pad * 2];
+    let svg = `<svg viewBox="${vb.join(" ")}" role="img" aria-label="수도권 시군구 ${METRICS[st.metric]} 지도">`;
+    for (const c of codes) {
+      const v = regionValue(reg, c, st.metric, st.area), on = inZoom(c);
+      svg += `<path class="rg${c === st.sel ? " sel" : ""}" data-c="${c}" d="${map.regions[c].d}" fill="${on ? (v != null ? colorOf(v) : "var(--nodata)") : "var(--bg)"}"/>`;
+    }
+    for (const [s, d] of Object.entries(map.sido)) svg += `<path class="sido" d="${d}"/>`;
+    if (st.zoom !== "수도권") {
+      const fs = Math.max(6, vb[2] / 70);
+      for (const c of codes.filter(inZoom)) {
+        const nm = regionName(c).replace(/^\S+시 /, "");
+        svg += `<text class="lbl" x="${map.regions[c].c[0]}" y="${map.regions[c].c[1]}" style="font-size:${fs}px;stroke-width:${(fs * 0.22).toFixed(2)}px">${esc(nm)}</text>`;
+      }
+    }
+    // 선택한 지역 테두리가 위로 오게
+    if (st.sel && map.regions[st.sel]) svg += `<path class="rg sel" d="${map.regions[st.sel].d}" fill="none" style="pointer-events:none"/>`;
+    $("#map").innerHTML = svg + "</svg>";
+    $("#scale").innerHTML = scaleHtml;
+  }
+
+  function drawSide() {
+    const code = st.sel;
+    if (!code) {
+      const codes = Object.keys(map.regions).filter(inZoom);
+      const ranked = codes.map(c => [c, regionValue(reg, c, st.metric, st.area)]).filter(x => x[1] != null).sort((a, b) => b[1] - a[1]);
+      const list = (xs) => xs.map(([c, v]) => `<div data-c="${c}"><span>${esc(regionName(c))}</span><span>${fmtMetric(st.metric, v)}</span></div>`).join("");
+      $("#side").innerHTML = `<h3>${st.zoom} · ${METRICS[st.metric]} 높은 곳</h3><div class="rank-list">${list(ranked.slice(0, 5))}</div>
+        <h3 style="margin-top:16px">낮은 곳</h3><div class="rank-list">${list(ranked.slice(-5).reverse())}</div>
+        <p class="note" style="margin-top:14px">지도에서 지역을 누르면 자세히 보여줘요.</p>`;
+      return;
+    }
+    const r = reg.regions[code], h = reg.heat[code]?.[st.area] || reg.heat[code]?.["전체"];
+    $("#side").innerHTML = `
+      <div class="row" style="margin-bottom:0"><h2>${esc(regionName(code))} ${starR(code)}</h2><span class="spacer"></span><button class="btn" id="clearSel">닫기</button></div>
+      <div class="note">${st.area === "전체" ? "모든 면적" : st.area} · 최근 3개월</div>
+      <div class="kv">
+        <div><div class="k">중위 평당가</div><div class="v">${h && h[0] >= 3 ? won(h[2]) : "-"}</div></div>
+        <div><div class="k">중위 거래가</div><div class="v">${h && h[0] >= 3 ? won(h[1]) : "-"}</div></div>
+        <div><div class="k">1년 변화</div><div class="v">${r?.yoy != null ? pctHtml(r.yoy) : "-"}</div></div>
+        <div><div class="k">거래</div><div class="v">${h ? h[0].toLocaleString() + "건" : "-"}</div></div>
+      </div>
+      <h3>중위 평당가 5년 추이</h3>
+      <div id="sideChart"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn" id="toCompare">비교 추이에 추가</button>
+        <button class="btn" id="toRank">이 지역 하락률 순위</button>
+      </div>`;
+    if (r) lineChart($("#sideChart"), {
+      xs: reg.months, height: 170, yFmt: eokShort, label: "중위 평당가 추이",
+      series: [{ name: regionName(code), color: "var(--series-1)", values: r.m.map(x => x[1] >= 3 ? x[3] : null) }],
+      tipRows: (i) => r.m[i] ? `<div>중위 평당가 ${won(r.m[i][3])}</div><div class="note">${r.m[i][1]}건</div>` : "",
     });
+    $("#clearSel").onclick = () => { st.sel = null; drawMap(); drawSide(); };
+    $("#toCompare").onclick = () => { if (!st.picked.includes(code)) st.picked = [...st.picked.filter(x => x !== "수도권" || st.picked.length > 1), code].slice(-3); drawTrend(); $("#trend").scrollIntoView({ behavior: "smooth", block: "center" }); };
+    $("#toRank").onclick = () => { rankState.sido = sidoOf(code); rankState.region = code; location.hash = "#/ranking"; };
+  }
+
+  function drawTrend() {
+    const COLORS = ["var(--series-1)", "var(--series-2)", "var(--series-3)"];
+    $("#chips").innerHTML = st.picked.map((c, i) => `<span class="chip"><i style="background:${COLORS[i]}"></i>${esc(reg.regions[c]?.name || c)}<button data-rm="${esc(c)}" title="빼기">×</button></span>`).join("");
+    const xs = reg.months.slice(-st.range), cut = (m) => m.slice(-st.range);
+    const pick = { ppy: (r) => r[3], price: (r) => r[2], n: (r) => r[1] }[st.tMetric];
+    const series = st.picked.map((c, i) => ({ name: reg.regions[c]?.name || c, color: COLORS[i], values: cut(reg.regions[c]?.m || []).map(r => (st.tMetric !== "n" && r[1] < 3) ? null : pick(r)) }));
+    lineChart($("#trend"), {
+      xs, series, zeroBase: st.tMetric === "n", label: "지역 비교 추이", yFmt: st.tMetric === "n" ? (v) => v.toLocaleString() : eokShort,
+      tipRows: (i) => st.picked.map((c, k) => { const r = cut(reg.regions[c]?.m || [])[i]; return r ? `<div><span class="k" style="background:${COLORS[k]}"></span>${esc(series[k].name)}: ${st.tMetric === "n" ? r[1] + "건" : won(st.tMetric === "ppy" ? r[3] : r[2]) + ` <span class="note">(${r[1]}건)</span>`}</div>` : ""; }).join(""),
+    });
+  }
+
+  drawMap(); drawSide(); drawTrend();
+  const segClick = (id, fn) => { $(id).onclick = (e) => { const b = e.target.closest("button"); if (!b) return; $(id).querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); fn(b.dataset.v); }; };
+  segClick("#mMetric", (v) => { st.metric = v; $("#mArea").disabled = v === "yoy"; drawMap(); drawSide(); });
+  segClick("#zoom", (v) => { st.zoom = v; if (st.sel && !inZoom(st.sel)) st.sel = null; drawMap(); drawSide(); });
+  segClick("#tMetric", (v) => { st.tMetric = v; drawTrend(); });
+  segClick("#range", (v) => { st.range = +v; drawTrend(); });
+  $("#mArea").disabled = st.metric === "yoy";
+  $("#mArea").onchange = (e) => { st.area = reg.buckets[e.target.selectedIndex]; drawMap(); drawSide(); };
+  $("#map").onclick = (e) => { const p = e.target.closest("[data-c]"); if (!p) return; st.sel = p.dataset.c === st.sel ? null : p.dataset.c; if (!inZoom(st.sel || "")) { if (st.sel) st.zoom = sidoOf(st.sel); $("#zoom").querySelectorAll("button").forEach(x => x.classList.toggle("on", x.dataset.v === st.zoom)); } drawMap(); drawSide(); };
+  $("#map").onmousemove = (e) => {
+    const p = e.target.closest("[data-c]"); if (!p) { hideTip(); return; }
+    const c = p.dataset.c, h = reg.heat[c]?.[st.area];
+    showTip(`<b>${esc(regionName(c))}</b><div>${METRICS[st.metric]}: ${fmtMetric(st.metric, regionValue(reg, c, st.metric, st.area))}</div><div class="note">최근 3개월 거래 ${h ? h[0].toLocaleString() : 0}건</div>`, e.pageX, e.pageY);
   };
-  const drawHeat = () => {
-    const codes = Object.keys(reg.heat).filter(c => /^\d+$/.test(c) && sidoOf(c) === st.heatSido);
-    const mi = { n: 0, price: 1, ppy: 2 }[st.heatMetric];
-    const val = (c, b) => { const v = reg.heat[c]?.[b]; if (!v) return null; if (st.heatMetric !== "n" && v[0] < 3) return null; return v[mi]; };
-    codes.sort((a, b) => (val(b, "60~85㎡") ?? -1) - (val(a, "60~85㎡") ?? -1));
-    const all = codes.flatMap(c => reg.buckets.map(b => val(c, b))).filter(v => v != null).sort((a, b) => a - b);
-    const q = (p) => all[Math.min(all.length - 1, Math.floor(p * all.length))];
-    const cuts = [1, 2, 3, 4, 5, 6].map(k => q(k / 7));
-    const step = (v) => cuts.filter(c => v >= c).length;
-    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-    const fmt = (v) => st.heatMetric === "n" ? v.toLocaleString() + "건" : won(v);
-    $("#heat").innerHTML = `<tr><th></th><th>지역</th>${reg.buckets.map(b => `<th class="num">${b}</th>`).join("")}</tr>` +
-      [st.heatSido, ...codes].map(c => `<tr><td>${starR(c)}</td><td><span class="link" data-add="${c}">${esc(reg.regions[c]?.name || c)}${c === st.heatSido ? " 전체" : ""}</span></td>` +
-        reg.buckets.map(b => { const v = val(c, b); if (v == null) return `<td class="cell"></td>`; const s = step(v); const light = dark ? s >= 5 : s <= 3;
-          const n = reg.heat[c][b][0];
-          return `<td class="cell${light ? "" : " dark"}" style="background:var(--seq-${s})" data-tip="${esc(`${reg.regions[c]?.name || c} ${b}<br>중위 평당가 ${won(reg.heat[c][b][2])}<br>중위 거래가 ${won(reg.heat[c][b][1])}<br>거래 ${n}건`)}">${fmt(v)}</td>`; }).join("") + `</tr>`).join("");
-    $("#heatScale").innerHTML = all.length ? `낮음 ${[0, 1, 2, 3, 4, 5, 6].map(k => `<span class="sw" style="background:var(--seq-${k})"></span>`).join("")} 높음 <span style="margin-left:8px">(${fmt(all[0])} ~ ${fmt(all[all.length - 1])})</span>` : "";
-  };
-  drawTrend(); drawHeat();
+  $("#map").onmouseleave = hideTip;
+  $("#side").addEventListener("click", (e) => { const d = e.target.closest(".rank-list [data-c]"); if (!d) return; st.sel = d.dataset.c; drawMap(); drawSide(); });
   $("#addR").onchange = (e) => { const v = e.target.value; e.target.value = ""; if (!v || st.picked.includes(v)) return; st.picked = [...st.picked, v].slice(-3); drawTrend(); };
   $("#chips").onclick = (e) => { const b = e.target.closest("[data-rm]"); if (!b) return; st.picked = st.picked.filter(x => x !== b.dataset.rm); if (!st.picked.length) st.picked = ["수도권"]; drawTrend(); };
-  $("#metricTabs").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; st.metric = b.dataset.v; $("#metricTabs").querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === b)); drawTrend(); };
-  $("#range").onchange = (e) => { st.range = +e.target.value; drawTrend(); };
-  $("#heatSido").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; st.heatSido = b.dataset.v; $("#heatSido").querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === b)); drawHeat(); };
-  $("#heatMetric").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; st.heatMetric = b.dataset.v; $("#heatMetric").querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === b)); drawHeat(); };
-  $("#heat").onclick = (e) => { const a = e.target.closest("[data-add]"); if (!a) return; const v = a.dataset.add; if (!st.picked.includes(v)) st.picked = [...st.picked, v].slice(-3); drawTrend(); window.scrollTo({ top: 0, behavior: "smooth" }); };
-  $("#heat").onmousemove = (e) => { const c = e.target.closest("[data-tip]"); if (c) showTip(c.dataset.tip, e.pageX, e.pageY); else hideTip(); };
-  $("#heat").onmouseleave = hideTip;
-  window.onresize = () => { if (location.hash.startsWith("#/regions")) drawTrend(); };
+  window.onresize = () => { if (location.hash.startsWith("#/regions")) { drawTrend(); drawSide(); } };
 }
 
 // ------------------------------------------------------------------ 화면: 단지 상세
@@ -492,7 +569,7 @@ async function renderComplex(app, sgg, cid) {
       <div class="row" style="margin-bottom:4px"><h2 style="margin:0">${esc(c.apt)}</h2>${starC(meta)}</div>
       <div class="note">${esc(regionName(sgg))} ${esc(c.dong)} ${esc(c.jibun)}${c.built ? ` · ${c.built}년 준공` : ""} · <span class="link" data-go="#/regions/${esc(sgg)}">${esc(regionName(sgg))} 시세 보기</span></div>
     </section>
-    <div class="row" id="areaTabs">${areas.map(([a, v]) => `<button class="tab${a === sel ? " on" : ""}" data-v="${a}">${a}㎡ (${pyeong(+a)}평) · ${v.n}건</button>`).join("")}</div>
+    <div class="row"><div class="seg" id="areaTabs" style="flex-wrap:wrap">${areas.map(([a, v]) => `<button class="tab${a === sel ? " on" : ""}" data-v="${a}">${a}㎡ (${pyeong(+a)}평) · ${v.n}건</button>`).join("")}</div></div>
     <section class="cards" id="cCards"></section>
     <section class="panel"><h2>월별 거래가</h2><div class="legend"><span><i style="background:var(--series-1)"></i>중위가</span><span><i style="background:var(--band);height:10px"></i>그 달 최저~최고</span></div><div id="cChart"></div></section>
     <section class="panel"><div class="row"><h2 style="margin:0">최근 거래</h2><span class="spacer"></span><label class="note"><input type="checkbox" id="onlyArea" checked> 선택한 면적만</label></div>
