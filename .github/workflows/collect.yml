@@ -4,18 +4,11 @@ on:
   schedule:
     - cron: "30 21 * * *"   # 매일 오전 6시 30분(KST). 8시 브리핑 전에 끝나요.
   workflow_dispatch:         # Actions 탭에서 손으로도 실행 가능
-    inputs:
-      backfill:
-        description: "최고가 표를 채울 개월 수 (처음 한 번만, 예: 24). 비워 두면 평소 수집"
-        required: false
-        default: ""
-      skip:
-        description: "이어받기: 최근 몇 개월을 건너뛸지 (예: 24개월 받은 뒤 나머지는 backfill 36, skip 24)"
-        required: false
-        default: "0"
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 concurrency:
   group: collect
@@ -24,28 +17,50 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 300
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - name: 최고가 표 채우기 (처음 한 번)
-        if: ${{ github.event.inputs.backfill != '' }}
-        env:
-          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
-        run: python scripts/collect.py --backfill "${{ github.event.inputs.backfill }}" --skip "${{ github.event.inputs.skip || 0 }}"
-
-      - name: 최근 3개월 수집
-        env:
-          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
-        run: python scripts/collect.py --months 3
-
-      - name: 결과 커밋
+      # 원자료는 data 브랜치에 따로 보관해요 (main 기록이 커지지 않게, 늘 커밋 1개만 유지)
+      - name: 보관 자료 가져오기
         run: |
+          git clone --depth 1 --branch data "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" store \
+            || mkdir -p store
+
+      - name: 실거래가 수집 (최근 3개월 + 빠진 과거 달 채우기)
+        env:
+          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+        run: python scripts/collect.py --store store
+
+      - name: 보관 자료 저장
+        if: always()
+        run: |
+          cd store
+          [ -f meta.json ] || exit 0
+          rm -rf .git
+          git init -q -b data
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/data
-          git diff --cached --quiet || git commit -m "실거래 데이터 갱신 $(TZ=Asia/Seoul date +%F)"
-          git push
+          git add -A
+          git commit -q -m "실거래 원자료 $(TZ=Asia/Seoul date +%F)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" data
+
+      - name: 화면용 집계 만들기
+        run: |
+          mkdir -p site
+          cp -r docs/. site/
+          rm -rf site/data
+          python scripts/build.py --store store --out site/data
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4

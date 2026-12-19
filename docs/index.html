@@ -4,230 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>수도권 아파트 실거래 대시보드</title>
-<style>
-  :root {
-    --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #6b7280; --line: #e5e7eb;
-    --accent: #2563eb; --up: #dc2626; --down: #2563eb; --warn: #b45309;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #111418; --card: #1a1f26; --text: #e8eaed; --muted: #9aa3ae; --line: #2b323c;
-            --accent: #60a5fa; --up: #f87171; --down: #60a5fa; --warn: #fbbf24; }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
-         background: var(--bg); color: var(--text); }
-  header { padding: 20px 20px 8px; max-width: 1200px; margin: 0 auto; }
-  h1 { font-size: 22px; margin: 0 0 4px; }
-  .meta { color: var(--muted); font-size: 13px; }
-  main { max-width: 1200px; margin: 0 auto; padding: 8px 20px 40px; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 12px 0 20px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
-  .card .label { color: var(--muted); font-size: 13px; }
-  .card .value { font-size: 28px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
-  .card .hint { color: var(--muted); font-size: 12px; margin-top: 2px; }
-  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 20px; }
-  .panel h2 { font-size: 16px; margin: 0 0 12px; }
-  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-  select, input { font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px;
-                  background: var(--bg); color: var(--text); }
-  input[type=search] { min-width: 180px; }
-  .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
-  .tab { border: 1px solid var(--line); background: transparent; color: var(--text); border-radius: 999px;
-         padding: 6px 12px; cursor: pointer; font: inherit; font-size: 14px; }
-  .tab.on { background: var(--accent); color: #fff; border-color: var(--accent); }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  th, td { padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
-  th { color: var(--muted); font-weight: 500; font-size: 13px; }
-  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-  .tbl-wrap { overflow-x: auto; }
-  .badge { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; margin-left: 4px; }
-  .b-high { background: color-mix(in srgb, var(--up) 15%, transparent); color: var(--up); }
-  .b-new { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
-  .b-cancel { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
-  .up { color: var(--up); } .down { color: var(--down); }
-  .bars { display: grid; gap: 6px; }
-  .bar-row { display: grid; grid-template-columns: 120px 1fr 56px; gap: 8px; align-items: center; font-size: 13px; }
-  .bar { height: 14px; background: var(--accent); border-radius: 3px; min-width: 2px; }
-  .more { margin-top: 10px; }
-  .note { color: var(--muted); font-size: 12px; line-height: 1.6; }
-  .empty { color: var(--muted); padding: 24px 0; text-align: center; }
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
   <h1>수도권 아파트 실거래 대시보드</h1>
   <div class="meta" id="meta">데이터를 불러오는 중…</div>
+  <nav id="nav">
+    <a href="#/" data-route="home">홈</a>
+    <a href="#/watch" data-route="watch">관심 목록</a>
+    <a href="#/ranking" data-route="ranking">최고점 대비 하락률</a>
+    <a href="#/regions" data-route="regions">지역 시세</a>
+  </nav>
 </header>
+<main id="app"></main>
 <main>
-  <section class="cards" id="cards"></section>
-
-  <section class="panel">
-    <h2>지역별 거래량 (최근 30일, 계약일 기준)</h2>
-    <div class="tabs" id="sidoTabs"></div>
-    <div class="bars" id="bars"></div>
-  </section>
-
-  <section class="panel">
-    <h2>실거래 목록</h2>
-    <div class="tabs" id="viewTabs">
-      <button class="tab on" data-view="new">오늘 새로 올라온 거래</button>
-      <button class="tab" data-view="high">신고가</button>
-      <button class="tab" data-view="all">전체</button>
-      <button class="tab" data-view="cancel">해제</button>
-    </div>
-    <div class="filters">
-      <select id="fSido"><option value="">수도권 전체</option></select>
-      <select id="fRegion"><option value="">시군구 전체</option></select>
-      <select id="fArea">
-        <option value="">면적 전체</option>
-        <option value="0-60">60㎡ 이하 (소형)</option>
-        <option value="60-85">60~85㎡ (국민평형)</option>
-        <option value="85-9999">85㎡ 초과</option>
-      </select>
-      <input type="search" id="fApt" placeholder="아파트 이름 검색">
-    </div>
-    <div class="tbl-wrap"><table id="tbl"></table></div>
-    <button class="tab more" id="more" hidden>더 보기</button>
-  </section>
-
   <p class="note">
-    거래가는 실제 계약 금액(만원 단위를 억으로 바꿔 표시)이고, 신고가는 이 대시보드가 모은 기간 안에서
-    같은 단지·같은 전용면적의 최고가를 넘은 경우예요. 실거래 신고는 계약 후 최대 30일까지 늦게 올라와서
-    최근 날짜의 거래량은 나중에 늘어날 수 있어요.<br>
+    거래가는 실제 계약 금액이고, 중위가·평당가는 그 달 거래를 모아 계산한 통계값이에요.
+    신고가와 최고점은 이 대시보드가 보관한 기간(최근 60개월) 안에서 같은 단지·같은 전용면적끼리 비교해요.
+    실거래 신고는 계약 후 최대 30일까지 늦게 올라와서 최근 한두 달의 거래량은 나중에 늘어나요.
+    관심 목록은 이 브라우저에만 저장돼요.<br>
     출처: <span id="src">국토교통부 실거래가 공개시스템(공공데이터포털)</span>
   </p>
 </main>
-
-<script>
-const PAGE = 100;
-let DATA = null, view = "new", sidoTab = "", shown = PAGE;
-
-const won = (man) => {
-  const eok = Math.floor(man / 10000), rest = man % 10000;
-  if (!eok) return rest.toLocaleString() + "만";
-  return eok + "억" + (rest ? " " + rest.toLocaleString() : "");
-};
-const pyeong = (m2) => Math.round(m2 / 3.3058);
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-
-function card(label, value, hint) {
-  return `<div class="card"><div class="label">${label}</div><div class="value">${value}</div>` +
-         (hint ? `<div class="hint">${hint}</div>` : "") + `</div>`;
-}
-
-function renderCards() {
-  const s = DATA.summary;
-  document.getElementById("cards").innerHTML = [
-    card("오늘 새로 올라온 거래", DATA.firstRun ? "-" : s.newToday.toLocaleString(), DATA.firstRun ? "첫 수집이라 내일부터 집계돼요" : "어제 이후 새로 신고된 건"),
-    card("오늘 신고가", s.newHighToday.toLocaleString(), "같은 단지·면적 최고가 경신"),
-    card("최근 7일 거래", s.last7days.toLocaleString(), "계약일 기준, 늦게 더 늘어나요"),
-    card("최근 7일 해제", s.cancelled.toLocaleString(), "계약 취소로 신고된 건"),
-  ].join("");
-}
-
-function renderBars() {
-  const from = new Date(DATA.today); from.setDate(from.getDate() - 30);
-  const fromS = from.toISOString().slice(0, 10);
-  const counts = {};
-  for (const t of DATA.trades) {
-    if (t.cancel || t.date < fromS) continue;
-    if (sidoTab && t.sido !== sidoTab) continue;
-    const k = sidoTab ? t.region : t.sido;
-    counts[k] = (counts[k] || 0) + 1;
-  }
-  const rows = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, sidoTab ? 50 : 3);
-  const max = Math.max(1, ...rows.map(r => r[1]));
-  document.getElementById("bars").innerHTML = rows.length
-    ? rows.map(([k, v]) => `<div class="bar-row"><span>${esc(k)}</span><div class="bar" style="width:${v / max * 100}%"></div><span class="num">${v.toLocaleString()}건</span></div>`).join("")
-    : `<div class="empty">거래가 없어요</div>`;
-}
-
-function filtered() {
-  const sido = fSido.value, region = fRegion.value, area = fArea.value, q = fApt.value.trim();
-  const [amin, amax] = area ? area.split("-").map(Number) : [0, 1e9];
-  return DATA.trades.filter(t => {
-    if (view === "new" && (DATA.firstRun || t.firstSeen !== DATA.today)) return false;
-    if (view === "high" && !t.newHigh) return false;
-    if (view === "cancel" && !t.cancel) return false;
-    if (view !== "cancel" && t.cancel && view !== "all") return false;
-    if (sido && t.sido !== sido) return false;
-    if (region && t.region !== region) return false;
-    if (t.area <= amin && amin > 0) return false;
-    if (t.area > amax) return false;
-    if (q && !t.apt.includes(q)) return false;
-    return true;
-  });
-}
-
-function renderTable() {
-  const rows = filtered();
-  const tbl = document.getElementById("tbl");
-  if (!rows.length) {
-    const msg = view === "new" && DATA.firstRun ? "첫 수집이라 내일부터 새 거래가 표시돼요. '전체' 탭을 눌러 보세요." : "조건에 맞는 거래가 없어요";
-    tbl.innerHTML = `<tr><td class="empty">${msg}</td></tr>`;
-    document.getElementById("more").hidden = true;
-    return;
-  }
-  const head = `<tr><th>계약일</th><th>지역</th><th>아파트</th><th class="num">전용(평)</th><th class="num">층</th><th class="num">거래가</th><th class="num">직전 최고 대비</th><th>구분</th></tr>`;
-  const body = rows.slice(0, shown).map(t => {
-    let diff = "";
-    if (t.prevMax) {
-      const pct = (t.price / t.prevMax - 1) * 100;
-      diff = `<span class="${pct >= 0 ? "up" : "down"}">${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%</span>`;
-    }
-    const badges = (t.newHigh ? `<span class="badge b-high">신고가</span>` : "") +
-                   (!DATA.firstRun && t.firstSeen === DATA.today ? `<span class="badge b-new">NEW</span>` : "") +
-                   (t.cancel ? `<span class="badge b-cancel">해제</span>` : "");
-    return `<tr><td>${t.date.slice(5)}</td><td>${esc(t.region)} ${esc(t.dong)}</td><td>${esc(t.apt)}${badges}</td>` +
-           `<td class="num">${t.area}㎡ (${pyeong(t.area)})</td><td class="num">${t.floor ?? ""}</td>` +
-           `<td class="num"><b>${won(t.price)}</b></td><td class="num">${diff}</td><td>${esc(t.type)}</td></tr>`;
-  }).join("");
-  tbl.innerHTML = head + body;
-  const more = document.getElementById("more");
-  more.hidden = rows.length <= shown;
-  more.textContent = `더 보기 (${(rows.length - shown).toLocaleString()}건 남음)`;
-}
-
-function fillRegions() {
-  const sido = fSido.value;
-  const regions = [...new Set(DATA.trades.filter(t => !sido || t.sido === sido).map(t => t.region))].sort();
-  fRegion.innerHTML = `<option value="">시군구 전체</option>` + regions.map(r => `<option>${esc(r)}</option>`).join("");
-}
-
-function setup() {
-  const sidos = ["서울", "경기", "인천"];
-  fSido.innerHTML += sidos.map(s => `<option>${s}</option>`).join("");
-  document.getElementById("sidoTabs").innerHTML =
-    [["", "시도별"], ...sidos.map(s => [s, s])].map(([v, l]) => `<button class="tab${v === "" ? " on" : ""}" data-sido="${v}">${l}</button>`).join("");
-  document.getElementById("sidoTabs").onclick = (e) => {
-    const b = e.target.closest("button"); if (!b) return;
-    sidoTab = b.dataset.sido;
-    document.querySelectorAll("#sidoTabs .tab").forEach(x => x.classList.toggle("on", x === b));
-    renderBars();
-  };
-  document.getElementById("viewTabs").onclick = (e) => {
-    const b = e.target.closest("button"); if (!b) return;
-    view = b.dataset.view; shown = PAGE;
-    document.querySelectorAll("#viewTabs .tab").forEach(x => x.classList.toggle("on", x === b));
-    renderTable();
-  };
-  fSido.onchange = () => { fillRegions(); shown = PAGE; renderTable(); };
-  for (const el of [fRegion, fArea]) el.onchange = () => { shown = PAGE; renderTable(); };
-  fApt.oninput = () => { shown = PAGE; renderTable(); };
-  document.getElementById("more").onclick = () => { shown += PAGE; renderTable(); };
-}
-
-fetch("data/latest.json", { cache: "no-store" })
-  .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
-  .then(d => {
-    DATA = d;
-    document.getElementById("meta").textContent =
-      `${d.generatedAt} 집계 · 계약월 ${d.months.slice().reverse().map(m => m.slice(4) + "월").join("·")} · 거래 ${d.summary.total.toLocaleString()}건`;
-    document.getElementById("src").textContent = d.source;
-    if (DATA.firstRun) { view = "all"; document.querySelectorAll("#viewTabs .tab").forEach(x => x.classList.toggle("on", x.dataset.view === "all")); }
-    setup(); fillRegions(); renderCards(); renderBars(); renderTable();
-  })
-  .catch(() => { document.getElementById("meta").textContent = "아직 데이터가 없어요. 첫 수집이 끝나면 표시돼요."; });
-</script>
+<div class="tip" id="tip"></div>
+<script src="app.js"></script>
 </body>
 </html>

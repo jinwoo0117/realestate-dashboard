@@ -1,32 +1,38 @@
-# 수도권 아파트 실거래 대시보드 (1단계)
+# 수도권 아파트 실거래 대시보드
 
 국토교통부 실거래가 API를 직접 호출해서 서울·경기·인천 아파트 매매 실거래를 매일 모으고,
-GitHub Pages로 대시보드를 보여줘요. 추가 설치가 필요 없는 파이썬 표준 라이브러리만 써요.
+GitHub Pages로 대시보드를 보여줘요. 파이썬 표준 라이브러리만 써서 추가 설치가 필요 없어요.
 
-## 폴더 구성
+## 화면
+- **홈**: 내 관심 목록 요약, 오늘 새로 올라온 거래·신고가·해제, 지역별 거래량, 실거래 목록
+- **관심 목록**: 관심 지역과 단지를 직접 골라요 (이 브라우저에 저장). 어느 화면에서든 ☆로 추가 가능
+- **최고점 대비 하락률**: 단지·면적별 보관 기간 최고가와 최근 3개월 중위가 비교
+- **지역 시세**: 시군구별 중위 평당가·거래가·거래량 추이(최대 3곳 비교), 지역 × 면적 히트맵
+- **단지 상세**: 단지 이름을 누르면 면적별 월별 시세 차트와 최근 거래
+
+## 구조
 - `scripts/regions.py` 수도권 시군구 코드 (2026년 화성·인천 개편 반영, 옛 코드도 과거 거래용으로 포함)
-- `scripts/collect.py` 수집기. `docs/data/latest.json`, `docs/data/max_prices.json`을 만들어요.
-- `docs/index.html` 대시보드 화면
-- `.github/workflows/collect.yml` 매일 오전 6시 30분(KST) 자동 수집
+- `scripts/collect.py` 수집기. 월별 원자료를 `store/archive/YYYYMM.json.gz`에 쌓아요.
+  매번 최근 3개월은 다시 받고, 최근 60개월 중 빠진 달은 최신 달부터 채워요. 하루 호출 한도에 걸리면 다음 날 이어서 받아요.
+- `scripts/build.py` 원자료로 화면용 집계 파일(`latest.json`, `regions.json`, `ranking.json`, `complexes.json`, `complex/*.json`)을 만들어요.
+- `docs/` 대시보드 화면 (index.html, app.js, style.css)
+- `.github/workflows/collect.yml` 매일 오전 6시 30분(KST) 수집 → 원자료는 `data` 브랜치에 저장 → Pages로 배포
 
-## 처음 설정
-1. 이 폴더를 GitHub 저장소로 올려요.
-2. 저장소 Settings → Secrets and variables → Actions → New repository secret
-   - 이름: `DATA_GO_KR_KEY`
-   - 값: 공공데이터포털 마이페이지의 **일반 인증키(Decoding)**
-3. Settings → Pages → Source: Deploy from a branch → `main` / `/docs`
-4. Actions 탭 → "실거래가 수집" → Run workflow → backfill 칸에 `24` 입력 후 실행
-   (최근 24개월로 단지별 최고가 표를 채워요. 1시간 남짓 걸려요.)
-5. 그다음부터는 매일 자동으로 돌아요.
+## 설정
+1. Settings → Secrets and variables → Actions에 `DATA_GO_KR_KEY` (공공데이터포털 일반 인증키, Decoding)
+2. Settings → Pages → Source: **GitHub Actions**
+3. Actions → "실거래가 수집" → Run workflow (처음엔 60개월을 받느라 1~2시간 걸려요)
 
 ## 맥에서 직접 돌려 보기
 ```
 export DATA_GO_KR_KEY='일반인증키(Decoding)'
-python3 scripts/collect.py --months 1
+python3 scripts/collect.py --store store --history 3
+python3 scripts/build.py --store store --out docs/data
 cd docs && python3 -m http.server 8000   # 브라우저에서 http://localhost:8000
 ```
+(`docs/data`는 테스트용이라 올리지 않아요.)
 
 ## 숫자 읽는 법
-- 거래가: 실제 계약 금액
-- 신고가: 모은 기간 안에서 같은 단지·같은 전용면적(반올림 ㎡)의 최고가를 넘은 거래
+- 거래가: 실제 계약 금액. 중위가·평당가: 그 달 거래를 모은 통계값 (평당가 = 거래가 ÷ 전용면적 평)
+- 신고가·최고점: 보관 기간(60개월) 안에서 같은 단지·같은 전용면적(반올림 ㎡)끼리 비교
 - 오늘 새로 올라온 거래: 어제 수집 때는 없었고 오늘 처음 보인 거래 (신고는 계약 후 최대 30일 늦게 올라와요)

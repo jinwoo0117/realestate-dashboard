@@ -1,0 +1,202 @@
+"""보관된 월별 원자료(STORE/archive)로 대시보드용 집계 파일을 만든다.
+
+만드는 파일 (OUT 폴더):
+  latest.json        최근 3개월 거래 목록과 요약 카드 숫자
+  regions.json       시군구·시도별 월별 거래량과 중위 평당가, 면적대 히트맵
+  ranking.json       단지·면적별 최고점 대비 최근 가격 (하락률 순위)
+  complexes.json     단지 검색용 목록
+  complex/SGG.json   시군구별 단지 상세 (면적별 월별 시세, 최근 거래)
+
+사용법: python scripts/build.py --store store --out site/data
+"""
+
+import argparse
+import hashlib
+import json
+import statistics
+import sys
+from collections import defaultdict
+from datetime import datetime, timedelta
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from collect import C, load_month, months_back  # noqa: E402
+from regions import LEGACY, all_regions, sido_of  # noqa: E402
+
+PYEONG = 3.3058
+BUCKETS = [("~60㎡", 0, 60), ("60~85㎡", 60, 85), ("85~135㎡", 85, 135), ("135㎡~", 135, 1e9)]
+REGIONS = all_regions()
+
+
+def bucket_of(area):
+    for name, lo, hi in BUCKETS:
+        if lo < area <= hi or (lo == 0 and area <= hi):
+            return name
+    return BUCKETS[-1][0]
+
+
+def med(xs):
+    return round(statistics.median(xs)) if xs else None
+
+
+def cid_of(base):
+    return hashlib.md5(base.encode("utf-8")).hexdigest()[:10]
+
+
+def dump(path, obj):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--store", default="store")
+    ap.add_argument("--out", default="site/data")
+    ap.add_argument("--recent", type=int, default=3)
+    args = ap.parse_args()
+
+    store, out = Path(args.store), Path(args.out)
+    meta = json.loads((store / "meta.json").read_text(encoding="utf-8"))
+    today = meta["today"]
+    today_d = datetime.strptime(today, "%Y-%m-%d")
+    months = sorted(meta["months"], reverse=True)  # 최신 달부터
+    recent = set(months_back(args.recent, today_d))
+
+    # 1) 모두 읽기 (최신 달부터)
+    data = [(ym, load_month(store, ym) or []) for ym in months]
+
+    # 2) 개편 전 코드로 받은 거래는 같은 단지의 현재 시군구로 옮긴다
+    current_sgg = {}
+    for _, rows in data:
+        for r in rows:
+            base = f"{r[C['dong']]}|{r[C['jibun']]}|{r[C['apt']]}"
+            if base not in current_sgg and r[C["sgg"]] not in LEGACY:
+                current_sgg[base] = r[C["sgg"]]
+
+    def sgg_for(r, base):
+        return current_sgg.get(base) or r[C["sgg"]]
+
+    # 3) 집계
+    latest_rows = []
+    complexes = {}  # base -> info
+    by_area = defaultdict(lambda: defaultdict(list))  # (base, area) -> ym -> [prices]
+    trades_by_base = defaultdict(list)
+    reg_month = defaultdict(lambda: defaultdict(lambda: [[], []]))  # region -> ym -> [prices, pyeong prices]
+    heat = defaultdict(lambda: defaultdict(lambda: [[], []]))  # sgg -> bucket -> [prices, pyeong]
+
+    for ym, rows in data:
+        for r in rows:
+            base = f"{r[C['dong']]}|{r[C['jibun']]}|{r[C['apt']]}"
+            sgg = sgg_for(r, base)
+            cid = cid_of(base)
+            area, price, cancel = r[C["area"]], r[C["price"]], r[C["cancel"]]
+            info = complexes.setdefault(base, {
+                "cid": cid, "sgg": sgg, "apt": r[C["apt"]], "dong": r[C["dong"]],
+                "jibun": r[C["jibun"]], "built": r[C["built"]], "n": 0,
+            })
+            if ym in recent:
+                latest_rows.append([sgg, r[C["dong"]], r[C["apt"]], area, r[C["floor"]], price, r[C["date"]],
+                                    r[C["type"]], cancel, r[C["cancelDate"]], r[C["firstSeen"]],
+                                    r[C["newHigh"]], r[C["prevMax"]], cid])
+            if len(trades_by_base[base]) < 80:
+                trades_by_base[base].append([r[C["date"]], area, r[C["floor"]], price, r[C["aptDong"]],
+                                             r[C["type"]], cancel])
+            if cancel:
+                continue
+            info["n"] += 1
+            by_area[(base, round(area))][ym].append((price, r[C["date"]], r[C["floor"]]))
+            ppy = price / (area / PYEONG)
+            if sgg not in LEGACY:
+                for key in (sgg, sido_of(sgg), "수도권"):
+                    reg_month[key][ym][0].append(price)
+                    reg_month[key][ym][1].append(ppy)
+                if ym in recent:
+                    b = bucket_of(area)
+                    for key in (sgg, sido_of(sgg), "수도권"):
+                        heat[key][b][0].append(price)
+                        heat[key][b][1].append(ppy)
+
+    # 4) latest.json
+    week_ago = (today_d - timedelta(days=7)).strftime("%Y-%m-%d")
+    cancel_since = (today_d - timedelta(days=7)).strftime("%y.%m.%d")
+    latest_rows.sort(key=lambda x: (x[6], x[10] or ""), reverse=True)
+    live = [x for x in latest_rows if not x[8]]
+    summary = {
+        "newToday": sum(1 for x in latest_rows if x[10] == today),
+        "newHighToday": sum(1 for x in latest_rows if x[11] and x[10] == today),
+        "cancelled": sum(1 for x in latest_rows if x[8] and (x[9] or "") >= cancel_since),
+        "last7days": sum(1 for x in live if x[6] >= week_ago),
+        "total": len(live),
+    }
+    dump(out / "latest.json", {
+        "generatedAt": meta["updatedAt"], "today": today,
+        "tracking": any(x[10] for x in latest_rows),
+        "months": sorted(recent), "summary": summary,
+        "historyMonths": len(months), "missingMonths": meta.get("missing", []),
+        "source": "국토교통부 아파트 매매 실거래가 상세 자료 (공공데이터포털)",
+        "regionNames": {k: v for k, v in REGIONS.items()},
+        "columns": ["sgg", "dong", "apt", "area", "floor", "price", "date", "type", "cancel",
+                    "cancelDate", "firstSeen", "newHigh", "prevMax", "cid"],
+        "trades": latest_rows,
+    })
+
+    # 5) 단지 상세 + 하락률 순위
+    per_sgg = defaultdict(dict)
+    ranking = []
+    areas_of = defaultdict(list)
+    for (base, a) in by_area:
+        areas_of[base].append(a)
+    for base, info in complexes.items():
+        areas = {}
+        for a in sorted(areas_of.get(base, [])):
+            monthly = by_area[(base, a)]
+            all_tr = [t for ym in monthly for t in monthly[ym]]
+            peak = max(all_tr, key=lambda t: (t[0], t[1]))
+            last = max(all_tr, key=lambda t: t[1])
+            series = []
+            for ym in sorted(monthly):
+                ps = [t[0] for t in monthly[ym]]
+                series.append([ym, med(ps), min(ps), max(ps), len(ps)])
+            areas[str(a)] = {"peak": [peak[0], peak[1]], "last": [last[0], last[1], last[2]],
+                             "n": len(all_tr), "series": series}
+            rec = [t[0] for ym in monthly if ym in recent for t in monthly[ym]]
+            if rec:
+                rmed = med(rec)
+                ranking.append([info["cid"], info["sgg"], info["apt"], info["dong"], a, peak[0], peak[1],
+                                rmed, len(rec), last[0], last[1], round((rmed / peak[0] - 1) * 100, 1)])
+        per_sgg[info["sgg"]][info["cid"]] = {
+            "apt": info["apt"], "dong": info["dong"], "jibun": info["jibun"], "built": info["built"],
+            "areas": areas, "trades": trades_by_base[base],
+        }
+    for obj in per_sgg.values():
+        for c in obj.values():
+            c["trades"].sort(key=lambda t: t[0], reverse=True)
+    for sgg, obj in per_sgg.items():
+        dump(out / "complex" / f"{sgg}.json", obj)
+    ranking.sort(key=lambda x: x[11])
+    dump(out / "ranking.json", {
+        "columns": ["cid", "sgg", "apt", "dong", "area", "peak", "peakDate", "recentMedian", "recentN",
+                    "lastPrice", "lastDate", "dropPct"],
+        "rows": ranking,
+    })
+    idx = sorted(complexes.values(), key=lambda i: -i["n"])
+    dump(out / "complexes.json", [[i["cid"], i["sgg"], i["apt"], i["dong"], i["built"], i["n"]] for i in idx])
+
+    # 6) 지역 추이와 히트맵
+    all_months_asc = sorted(months)
+    regions_out = {}
+    for key, mm in reg_month.items():
+        regions_out[key] = {
+            "name": REGIONS.get(key, key), "sido": sido_of(key) if key in REGIONS else key,
+            "m": [[ym, len(mm[ym][0]), med(mm[ym][0]), med(mm[ym][1])] if ym in mm else [ym, 0, None, None]
+                  for ym in all_months_asc],
+        }
+    heat_out = {key: {b: [len(v[0]), med(v[0]), med(v[1])] for b, v in bs.items()} for key, bs in heat.items()}
+    dump(out / "regions.json", {"months": all_months_asc, "buckets": [b[0] for b in BUCKETS],
+                                "regions": regions_out, "heat": heat_out})
+    print(f"집계 완료: 최근 거래 {len(latest_rows)}건, 단지 {len(complexes)}개, 순위 {len(ranking)}줄, "
+          f"보관 {len(months)}개월")
+
+
+if __name__ == "__main__":
+    main()

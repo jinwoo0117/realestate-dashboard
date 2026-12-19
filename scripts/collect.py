@@ -1,17 +1,21 @@
 """수도권 아파트 매매 실거래가 수집기.
 
 국토교통부_아파트 매매 실거래가 상세 자료 API를 직접 호출해서
-docs/data/latest.json (대시보드용)과 docs/data/max_prices.json (신고가 판단용)을 만든다.
+월별 원자료를 STORE/archive/YYYYMM.json.gz 에 쌓는다.
+STORE 폴더는 GitHub의 data 브랜치에 따로 보관한다 (main 브랜치 기록이 커지지 않게).
+
+매 실행마다
+  1) 최근 3개월은 다시 받아서 새로 올라온 거래·해제를 반영하고
+  2) 최근 60개월 중 아직 없는 달을 최신 달부터 채운다 (한도 초과면 다음 날 이어서).
 
 사용법:
     export DATA_GO_KR_KEY=발급받은_일반인증키(Decoding)
-    python scripts/collect.py               # 이번 달 + 지난 2달 수집 (매일 실행용)
-    python scripts/collect.py --backfill 24 # 처음 한 번: 최근 24개월로 단지별 최고가 표 만들기
-    python scripts/collect.py --backfill 36 --skip 24  # 이어받기: 25~60개월 전
-    python scripts/collect.py --mock FILE   # API 없이 XML 파일로 테스트
+    python scripts/collect.py --store store
+    python scripts/collect.py --store store --mock FILE   # API 없이 XML로 테스트
 """
 
 import argparse
+import gzip
 import json
 import os
 import sys
@@ -24,30 +28,33 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from regions import LEGACY, all_regions, sido_of  # noqa: E402
+from regions import all_regions  # noqa: E402
 
 API_URL = "https://apis.data.go.kr/1613000/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev"
 KST = timezone(timedelta(hours=9))
-ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / "docs" / "data"
-LATEST = DATA_DIR / "latest.json"
-MAX_PRICES = DATA_DIR / "max_prices.json"
 ROWS = 1000
+
+# 월별 파일의 열 순서. 화면용 집계(build.py)도 이 순서를 쓴다.
+COLUMNS = ["sgg", "q", "dong", "jibun", "apt", "aptDong", "area", "floor", "price", "date",
+           "built", "type", "cancel", "cancelDate", "firstSeen", "newHigh", "prevMax"]
+C = {name: i for i, name in enumerate(COLUMNS)}
+
+
+class QuotaExceeded(Exception):
+    pass
 
 
 # ---------------------------------------------------------------- API 호출
 
 def fetch_xml(code, ym, page, key):
-    # 인증키는 Decoding 키를 받아 여기서 한 번만 인코딩한다 (이중 인코딩 방지).
     params = urllib.parse.urlencode({
         "serviceKey": key, "LAWD_CD": code, "DEAL_YMD": ym,
         "pageNo": page, "numOfRows": ROWS,
     })
-    url = f"{API_URL}?{params}"
     last_err = None
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(url, timeout=30) as resp:
+            with urllib.request.urlopen(f"{API_URL}?{params}", timeout=30) as resp:
                 return resp.read()
         except (urllib.error.URLError, TimeoutError) as e:
             last_err = e
@@ -59,14 +66,23 @@ def parse_items(xml_bytes, where):
     root = ET.fromstring(xml_bytes)
     code = (root.findtext(".//resultCode") or root.findtext(".//returnReasonCode") or "").strip()
     if code not in ("000", "00", ""):
-        msg = root.findtext(".//resultMsg") or root.findtext(".//returnAuthMsg") or ""
-        raise RuntimeError(f"{where}: API 오류 {code} {msg.strip()}")
+        msg = (root.findtext(".//resultMsg") or root.findtext(".//returnAuthMsg") or "").strip()
+        if code == "22" or "LIMITED" in msg:
+            raise QuotaExceeded(f"{where}: 하루 호출 한도 초과 ({msg})")
+        raise RuntimeError(f"{where}: API 오류 {code} {msg}")
     total = int(root.findtext(".//totalCount") or 0)
     items = [{c.tag: (c.text or "").strip() for c in item} for item in root.iter("item")]
     return items, total
 
 
-def fetch_month(code, ym, key):
+def fetch_month(code, ym, key, mock=None):
+    if mock:  # 테스트: 파일 하나, 또는 폴더 안의 YYYYMM.xml
+        p = Path(mock)
+        if p.is_dir():
+            p = p / f"{ym}.xml"
+            if not p.exists():
+                return []
+        return parse_items(p.read_bytes(), "mock")[0]
     items, page = [], 1
     while True:
         batch, total = parse_items(fetch_xml(code, ym, page, key), f"{code} {ym}")
@@ -93,42 +109,30 @@ def to_float(s):
         return None
 
 
-def normalize(raw, queried_code, regions):
+def make_row(raw, queried_code):
     price = to_int(raw.get("dealAmount"))
     area = to_float(raw.get("excluUseAr"))
     y, m, d = (to_int(raw.get(k)) for k in ("dealYear", "dealMonth", "dealDay"))
     if not (price and area and y and m and d):
         return None
-    sgg = raw.get("sggCd") or queried_code
-    if sgg not in regions or sgg in LEGACY:
-        sgg_name = regions.get(sgg) or regions.get(queried_code, sgg)
-    else:
-        sgg_name = regions[sgg]
     rec = {
-        "sgg": sgg,
-        "sido": sido_of(sgg),
-        "region": sgg_name,
-        "dong": raw.get("umdNm", ""),
-        "jibun": raw.get("jibun", ""),
-        "apt": raw.get("aptNm", ""),
-        "aptDong": raw.get("aptDong", ""),
-        "area": round(area, 2),
-        "floor": to_int(raw.get("floor")),
-        "price": price,  # 만원
-        "date": f"{y:04d}-{m:02d}-{d:02d}",
-        "built": to_int(raw.get("buildYear")),
-        "type": raw.get("dealingGbn", ""),  # 중개거래 / 직거래
-        "cancel": raw.get("cdealType", "") == "O",
-        "cancelDate": raw.get("cdealDay", ""),
-        "rgstDate": raw.get("rgstDate", ""),
+        "sgg": raw.get("sggCd") or queried_code, "q": queried_code,
+        "dong": raw.get("umdNm", ""), "jibun": raw.get("jibun", ""), "apt": raw.get("aptNm", ""),
+        "aptDong": raw.get("aptDong", ""), "area": round(area, 2), "floor": to_int(raw.get("floor")),
+        "price": price, "date": f"{y:04d}-{m:02d}-{d:02d}", "built": to_int(raw.get("buildYear")),
+        "type": raw.get("dealingGbn", ""), "cancel": 1 if raw.get("cdealType", "") == "O" else 0,
+        "cancelDate": raw.get("cdealDay", ""), "firstSeen": "", "newHigh": 0, "prevMax": None,
     }
-    rec["id"] = "|".join(str(rec[k]) for k in ("dong", "jibun", "apt", "aptDong", "area", "floor", "price", "date"))
-    return rec
+    return [rec[c] for c in COLUMNS]
 
 
-def complex_key(rec):
-    # 같은 단지, 같은 전용면적(반올림 ㎡)을 한 묶음으로 보고 최고가를 비교한다.
-    return f"{rec['dong']}|{rec['jibun']}|{rec['apt']}|{round(rec['area'])}"
+def row_id(r):
+    return "|".join(str(r[C[k]]) for k in ("dong", "jibun", "apt", "aptDong", "area", "floor", "price", "date"))
+
+
+def complex_key(r):
+    # 같은 단지, 같은 전용면적(반올림 ㎡)을 한 묶음으로 본다. 시군구 코드는 개편 때 바뀌어서 뺀다.
+    return f"{r[C['dong']]}|{r[C['jibun']]}|{r[C['apt']]}|{round(r[C['area']])}"
 
 
 def months_back(n, today):
@@ -141,50 +145,72 @@ def months_back(n, today):
     return out
 
 
-def load_json(path, default):
-    if path.exists():
-        return json.loads(path.read_text(encoding="utf-8"))
-    return default
+# ---------------------------------------------------------------- 저장소
+
+def month_path(store, ym):
+    return store / "archive" / f"{ym}.json.gz"
+
+
+def load_month(store, ym):
+    p = month_path(store, ym)
+    if not p.exists():
+        return None
+    with gzip.open(p, "rt", encoding="utf-8") as f:
+        data = json.load(f)
+    idx = [data["columns"].index(c) if c in data["columns"] else None for c in COLUMNS]
+    return [[row[i] if i is not None else None for i in idx] for row in data["rows"]]
+
+
+def save_month(store, ym, rows):
+    p = month_path(store, ym)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    rows.sort(key=lambda r: (r[C["date"]], r[C["sgg"]], r[C["apt"]]))
+    with gzip.open(p, "wt", encoding="utf-8") as f:
+        json.dump({"columns": COLUMNS, "rows": rows}, f, ensure_ascii=False, separators=(",", ":"))
+
+
+def max_table(store, months):
+    table = {}
+    for ym in months:
+        for r in load_month(store, ym) or []:
+            if r[C["cancel"]]:
+                continue
+            k = complex_key(r)
+            if r[C["price"]] > table.get(k, 0):
+                table[k] = r[C["price"]]
+    return table
 
 
 # ---------------------------------------------------------------- 메인
 
-def collect(months, key, mock=None):
-    regions = all_regions()
-    records, errors = {}, []
-    for ym in months:
-        for code in regions:
-            try:
-                raw_items = parse_items(Path(mock).read_bytes(), "mock")[0] if mock else fetch_month(code, ym, key)
-            except Exception as e:  # 한 지역이 실패해도 나머지는 계속
-                errors.append(str(e))
-                continue
-            for raw in raw_items:
-                rec = normalize(raw, code, regions)
-                if rec:
-                    records[rec["id"]] = rec
-            if mock:
-                break  # 테스트에서는 같은 파일을 지역마다 반복하지 않는다
-            time.sleep(0.05)
-        print(f"{ym}: 누적 {len(records)}건, 오류 {len(errors)}건", flush=True)
-    return list(records.values()), errors
-
-
-def update_max_prices(max_prices, recs):
-    for r in recs:
-        if r["cancel"]:
+def fetch_all_regions(ym, key, mock, errors):
+    """한 달치 전 지역 수집. 실패한 지역 코드 목록도 돌려준다."""
+    rows, failed = {}, []
+    for code in all_regions():
+        try:
+            items = fetch_month(code, ym, key, mock)
+        except QuotaExceeded:
+            raise
+        except Exception as e:  # 한 지역이 실패해도 나머지는 계속
+            errors.append(str(e))
+            failed.append(code)
             continue
-        k = complex_key(r)
-        cur = max_prices.get(k)
-        if not cur or r["price"] > cur["price"]:
-            max_prices[k] = {"price": r["price"], "date": r["date"]}
+        for raw in items:
+            r = make_row(raw, code)
+            if r:
+                rows[row_id(r)] = r
+        if mock:
+            break
+        time.sleep(0.05)
+    return rows, failed
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--months", type=int, default=3, help="최근 몇 개월을 수집할지 (기본 3)")
-    ap.add_argument("--backfill", type=int, default=0, help="최고가 표만 N개월로 채우기")
-    ap.add_argument("--skip", type=int, default=0, help="backfill 때 최근 몇 개월을 건너뛸지 (이어받기용)")
+    ap.add_argument("--store", default="store")
+    ap.add_argument("--recent", type=int, default=3, help="매번 다시 받을 최근 개월 수")
+    ap.add_argument("--history", type=int, default=60, help="보관할 전체 개월 수")
+    ap.add_argument("--fill-limit", type=int, default=60, help="한 번에 새로 채울 최대 개월 수")
     ap.add_argument("--mock", help="API 대신 읽을 XML 파일 (테스트용)")
     ap.add_argument("--today", help="기준일 YYYY-MM-DD (테스트용)")
     args = ap.parse_args()
@@ -193,76 +219,79 @@ def main():
     if not key and not args.mock:
         sys.exit("DATA_GO_KR_KEY 환경변수에 공공데이터포털 인증키를 넣어 주세요.")
 
-    now = datetime.now(KST)
-    today = datetime.strptime(args.today, "%Y-%m-%d").replace(tzinfo=KST) if args.today else now
+    store = Path(args.store)
+    today = datetime.strptime(args.today, "%Y-%m-%d").replace(tzinfo=KST) if args.today else datetime.now(KST)
     today_s = today.strftime("%Y-%m-%d")
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    max_prices = load_json(MAX_PRICES, {})
+    all_months = months_back(args.history, today)
+    recent = all_months[:args.recent]
+    errors, log = [], []
 
-    if args.backfill:
-        months = months_back(args.skip + args.backfill, today)[args.skip:]
-        print(f"최고가 표 채우기: {months[-1]} ~ {months[0]} ({len(months)}개월)")
-        recs, errors = collect(months, key, args.mock)
-        update_max_prices(max_prices, recs)
-        MAX_PRICES.write_text(json.dumps(max_prices, ensure_ascii=False), encoding="utf-8")
-        print(f"최고가 표 {len(max_prices)}개 단지·면적 저장, 오류 {len(errors)}건")
-        return
+    # 신고가 비교 기준: 이번 실행 전까지 보관된 모든 거래의 단지·면적별 최고가
+    prior_max = max_table(store, all_months)
+    had_any = any(month_path(store, ym).exists() for ym in all_months)
 
-    recs, errors = collect(months_back(args.months, today), key, args.mock)
-    if not recs and errors:
-        print("\n".join(errors[:20]))
-        sys.exit("모든 호출이 실패했어요. 인증키와 API 승인 상태를 확인해 주세요.")
+    try:
+        # 1) 최근 몇 달은 매번 다시 받는다
+        for ym in recent:
+            old_rows = load_month(store, ym)
+            if old_rows is None and had_any and ym == all_months[0]:
+                old_rows = []  # 달이 바뀐 첫날: 새 달의 거래도 '새 거래'로 센다
+            fresh, failed = fetch_all_regions(ym, key, args.mock, errors)
+            if old_rows is None and failed:
+                log.append(f"{ym}: 일부 지역 실패로 저장하지 않음 (다음 실행에서 다시)")
+                continue
+            old = {row_id(r): r for r in old_rows or []}
+            new_count = 0
+            for rid, r in fresh.items():
+                prev = old.get(rid)
+                if prev:  # 이미 본 거래: 처음 본 날짜와 신고가 표시는 유지, 해제 여부는 새로 반영
+                    for k in ("firstSeen", "newHigh", "prevMax"):
+                        r[C[k]] = prev[C[k]]
+                elif old_rows is not None:  # 이 달을 전에 받은 적이 있을 때만 '새 거래'로 본다
+                    r[C["firstSeen"]] = today_s
+                    new_count += 1
+                    if not r[C["cancel"]]:
+                        pm = prior_max.get(complex_key(r))
+                        if pm:
+                            r[C["prevMax"]] = pm
+                            r[C["newHigh"]] = 1 if r[C["price"]] > pm else 0
+            # 이번에 실패한 지역은 예전 자료를 그대로 둔다
+            for rid, r in old.items():
+                if r[C["q"]] in failed and rid not in fresh:
+                    fresh[rid] = r
+            save_month(store, ym, list(fresh.values()))
+            log.append(f"{ym}: {len(fresh)}건 (새 거래 {new_count}건, 실패 지역 {len(failed)}곳)")
+            print(log[-1], flush=True)
 
-    old = {r["id"]: r for r in load_json(LATEST, {}).get("trades", [])}
-    first_run = not old
-    new_recs = []
-    for r in recs:
-        prev = old.get(r["id"])
-        if prev:
-            for k in ("firstSeen", "newHigh", "prevMax", "prevMaxDate"):
-                if k in prev:
-                    r[k] = prev[k]
-            continue
-        r["firstSeen"] = today_s
-        new_recs.append(r)
+        # 2) 아직 없는 과거 달 채우기 (최신 달부터)
+        missing = [ym for ym in all_months[args.recent:] if not month_path(store, ym).exists()]
+        for ym in missing[:args.fill_limit]:
+            fresh, failed = fetch_all_regions(ym, key, args.mock, errors)
+            if failed:
+                log.append(f"{ym}: 실패 지역 {len(failed)}곳이라 저장하지 않음 (다음 실행에서 다시)")
+                print(log[-1], flush=True)
+                continue
+            save_month(store, ym, list(fresh.values()))
+            log.append(f"{ym}: 과거 자료 {len(fresh)}건 저장")
+            print(log[-1], flush=True)
+    except QuotaExceeded as e:
+        log.append(f"하루 호출 한도에 걸려 여기서 멈춤. 남은 달은 다음 실행에서 이어서 받아요. ({e})")
+        print(log[-1], flush=True)
 
-    # 신고가 판단: 새로 올라온 거래만, 이전 최고가와 비교
-    for r in sorted(new_recs, key=lambda x: x["date"]):
-        if r["cancel"]:
-            continue
-        cur = max_prices.get(complex_key(r))
-        if cur:
-            r["prevMax"], r["prevMaxDate"] = cur["price"], cur["date"]
-            r["newHigh"] = r["price"] > cur["price"]
-        update_max_prices(max_prices, [r])
-    # 이미 있던 거래도 최고가 표에는 반영 (첫 실행 대비)
-    update_max_prices(max_prices, recs)
-
-    recs.sort(key=lambda r: (r["date"], r["firstSeen"]), reverse=True)
-    week_ago = (today - timedelta(days=7)).strftime("%Y-%m-%d")
-    live = [r for r in recs if not r["cancel"]]
-    summary = {
-        "newToday": 0 if first_run else sum(1 for r in recs if r["firstSeen"] == today_s),
-        "newHighToday": sum(1 for r in recs if r.get("newHigh") and r["firstSeen"] == today_s),
-        "cancelled": sum(1 for r in recs if r["cancel"] and r.get("cancelDate", "") >= week_ago.replace("-", ".")[2:]),
-        "last7days": sum(1 for r in live if r["date"] >= week_ago),
-        "total": len(live),
-    }
-    out = {
-        "generatedAt": now.strftime("%Y-%m-%d %H:%M"),
+    have = [ym for ym in all_months if month_path(store, ym).exists()]
+    meta = {
+        "updatedAt": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
         "today": today_s,
-        "firstRun": first_run,
-        "source": "국토교통부 아파트 매매 실거래가 상세 자료 (공공데이터포털)",
-        "months": months_back(args.months, today),
-        "summary": summary,
+        "months": have,
+        "missing": [ym for ym in all_months if ym not in have],
         "errors": len(errors),
-        "trades": recs,
+        "log": log,
     }
-    LATEST.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
-    MAX_PRICES.write_text(json.dumps(max_prices, ensure_ascii=False), encoding="utf-8")
-    print(json.dumps(summary, ensure_ascii=False))
+    (store / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     if errors:
         print(f"오류 {len(errors)}건 (앞 10건):\n" + "\n".join(errors[:10]))
+    if not have:
+        sys.exit("저장된 자료가 없어요. 인증키와 API 승인 상태를 확인해 주세요.")
 
 
 if __name__ == "__main__":
