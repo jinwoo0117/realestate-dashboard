@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from regions import LEGACY, all_regions  # noqa: E402
 
 URL = "https://www.schoolinfo.go.kr/openApi.do"
-LEVELS = {"02": "초", "03": "중"}
+LEVELS = {"02": "초", "03": "중", "04": "고"}
 
 
 def call(key, params, tries=3):
@@ -82,7 +82,8 @@ def main():
         return
     if path.exists() and not args.force:
         old = json.loads(path.read_text(encoding="utf-8"))
-        if datetime.now() - datetime.strptime(old["updatedAt"][:10], "%Y-%m-%d") < timedelta(days=20):
+        has_all = {s["level"] for s in old["schools"]} >= set(LEVELS.values())  # 학교급이 새로 늘면 바로 다시 받음
+        if has_all and datetime.now() - datetime.strptime(old["updatedAt"][:10], "%Y-%m-%d") < timedelta(days=20):
             print(f"학교 정보는 {old['updatedAt']}에 받아서 이번엔 건너뛰어요")
             return
     codes = sorted(set(all_regions()) | set(LEGACY))
@@ -102,7 +103,7 @@ def main():
             for s in lst:
                 schools[s["code"]] = s
     print(f"학교 {len(schools)}곳 (초 {sum(s['level'] == '초' for s in schools.values())}, "
-          f"중 {sum(s['level'] == '중' for s in schools.values())}), 실패 {len(errors)}건")
+          f"중 {sum(s['level'] == '중' for s in schools.values())}, 고 {sum(s['level'] == '고' for s in schools.values())}), 실패 {len(errors)}건")
     for e in errors[:5]:
         print("  ", e)
     if len(schools) < 500:

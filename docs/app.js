@@ -941,6 +941,7 @@ async function renderComplex(app, sgg, cid) {
       <div class="row" style="margin-bottom:4px"><h2 style="margin:0">${esc(c.apt)}</h2>${starC(meta)}<span class="spacer"></span><a class="btn" id="toMoney" href="#/money/${esc(sgg)}">이 가격으로 자금 계산</a></div>
       <div class="note">${esc(regionName(sgg))} ${esc(c.dong)} ${esc(c.jibun)}${c.built ? ` · ${c.built}년 준공` : ""} · <span class="link" data-go="#/regions/${esc(sgg)}">${esc(regionName(sgg))} 시세 보기</span></div>
     </section>
+    <section class="panel" id="cGeo"></section>
     <div class="row"><div class="seg" id="areaTabs" style="flex-wrap:wrap">${areas.map(([a, v]) => `<button class="tab${a === sel ? " on" : ""}" data-v="${a}">${a}㎡ (${pyeong(+a)}평) · ${v.n}건</button>`).join("")}</div></div>
     <section class="cards" id="cCards"></section>
     <section class="panel"><div class="row"><h2 style="margin:0">매매·전세 실거래</h2><span class="spacer"></span><div class="seg" id="dRange">${[[1, "1년"], [3, "3년"], [0, "전체"]].map(([v, l]) => `<button class="${v === 3 ? "on" : ""}" data-v="${v}">${l}</button>`).join("")}</div></div>
@@ -949,6 +950,7 @@ async function renderComplex(app, sgg, cid) {
     <section class="panel"><h2>월별 거래가</h2><div class="legend"><span><i style="background:var(--series-1)"></i>중위가</span>${CPI ? `<span><i style="background:var(--series-2)"></i>물가 반영 (지금 돈 가치)</span>` : ""}<span><i style="background:var(--band);height:10px"></i>그 달 최저~최고</span></div><div id="cChart"></div></section>
     <section class="panel"><div class="row"><h2 style="margin:0">최근 거래</h2><span class="spacer"></span><label class="note"><input type="checkbox" id="onlyArea" checked> 선택한 면적만</label></div>
       <div class="tbl-wrap"><table id="cTbl"></table></div><div id="cMore" style="text-align:center;margin-top:10px"></div></section>`;
+  renderGeo($("#cGeo"), c, sgg);
   const draw = () => {
     const a = c.areas[sel];
     if (a) {
@@ -1452,7 +1454,7 @@ async function renderSchools(app, regionArg) {
     .sort((a, b) => a[1].localeCompare(b[1], "ko")).map(([c, n]) => `<option value="${c}"${c === st.region ? " selected" : ""}>${esc(n)}</option>`).join("");
   app.innerHTML = `
     <div class="row">
-      <div class="seg" id="sLevel">${["초", "중"].map(v => `<button class="tab${v === st.level ? " on" : ""}" data-v="${v}">${v}등학교</button>`).join("")}</div>
+      <div class="seg" id="sLevel">${["초", "중", "고"].map(v => `<button class="tab${v === st.level ? " on" : ""}" data-v="${v}">${v}등학교</button>`).join("")}</div>
       <div class="seg" id="sSido">${["", "서울", "경기", "인천"].map(v => `<button class="tab${v === st.sido ? " on" : ""}" data-v="${v}">${v || "수도권"}</button>`).join("")}</div>
       <select id="sRegion">${regOpts()}</select>
       <input type="search" id="sQ" placeholder="학교 이름" value="${esc(st.q)}">
@@ -1593,7 +1595,7 @@ async function renderExplore(app, sggArg) {
       <section class="panel"><h2>지역 수급</h2><div id="xSup"></div></section>
     </div>
     <section class="panel"><div class="row"><h2 style="margin:0">단지 목록</h2><span class="spacer"></span>
-      <select id="xSort">${[["n", "거래 많은 순"], ["last", "최근 거래가 높은 순"], ["drop", "최고가 대비 많이 내린 순"], ["built", "새 아파트 순"], ["jr", "전세가율 높은 순"]].map(([v, l]) => `<option value="${v}"${v === st.sort ? " selected" : ""}>${l}</option>`).join("")}</select></div>
+      <select id="xSort">${[["n", "거래 많은 순"], ["walk", "역에서 가까운 순"], ["last", "최근 거래가 높은 순"], ["drop", "최고가 대비 많이 내린 순"], ["built", "새 아파트 순"], ["jr", "전세가율 높은 순"]].map(([v, l]) => `<option value="${v}"${v === st.sort ? " selected" : ""}>${l}</option>`).join("")}</select></div>
       <div class="tbl-wrap"><table id="xList"></table></div><div id="xMore" style="text-align:center;margin-top:10px"></div>
       <p class="note">대표 면적은 보관 기간(${LATEST.historyMonths}개월) 거래가 가장 많은 면적이에요. 역대 최고도 이 기간 안의 실거래 최고가예요. 전세가율은 최근 6개월 전세 중위 보증금 ÷ 매매 중위가(통계값)예요.</p>
     </section>`;
@@ -1604,7 +1606,7 @@ async function renderExplore(app, sggArg) {
     const ar = Object.entries(c.areas || {}).sort((a, b) => b[1].n - a[1].n)[0];
     if (!ar) return null;
     const [area, v] = ar;
-    return { cid, apt: c.apt, dong: c.dong, built: c.built, area: +area, n: Object.values(c.areas).reduce((s, x) => s + x.n, 0), peak: v.peak, last: v.last, jr: v.jr };
+    return { cid, apt: c.apt, dong: c.dong, built: c.built, geo: c.geo, area: +area, n: Object.values(c.areas).reduce((s, x) => s + x.n, 0), peak: v.peak, last: v.last, jr: v.jr };
   }).filter(Boolean);
   const dongs = [...new Set(list.map(x => x.dong))].sort((a, b) => a.localeCompare(b, "ko"));
   if (st.dong && !dongs.includes(st.dong)) st.dong = "";
@@ -1631,12 +1633,12 @@ async function renderExplore(app, sggArg) {
       : `<tr><td class="empty">최근 3개월 신고가가 없어요</td></tr>`;
     const notices = (A?.notices || []).filter(n => String(n.sgg || "") === st.sgg);
     renderSupply($("#xSup"), S, st.sgg, name, notices.length, L);
-    const sorters = { n: (a, b) => b.n - a.n, last: (a, b) => b.last[0] - a.last[0], drop: (a, b) => (a.last[0] / a.peak[0]) - (b.last[0] / b.peak[0]), built: (a, b) => (b.built || 0) - (a.built || 0), jr: (a, b) => (b.jr ?? -1) - (a.jr ?? -1) };
+    const sorters = { n: (a, b) => b.n - a.n, walk: (a, b) => (a.geo?.st?.[0]?.[2] ?? 999) - (b.geo?.st?.[0]?.[2] ?? 999), last: (a, b) => b.last[0] - a.last[0], drop: (a, b) => (a.last[0] / a.peak[0]) - (b.last[0] / b.peak[0]), built: (a, b) => (b.built || 0) - (a.built || 0), jr: (a, b) => (b.jr ?? -1) - (a.jr ?? -1) };
     const rows = [...L].sort(sorters[st.sort]);
-    $("#xList").innerHTML = rows.length ? `<tr><th>단지</th><th class="num">입주</th><th class="num">대표 면적</th><th class="num">역대 최고</th><th class="num">최근 거래</th><th class="num">최고 대비</th><th class="num">전세가율</th><th class="num">거래 수</th></tr>` +
+    $("#xList").innerHTML = rows.length ? `<tr><th>단지</th><th class="num">입주</th><th class="num">대표 면적</th><th class="num">역대 최고</th><th class="num">최근 거래</th><th class="num">최고 대비</th><th class="num">전세가율</th><th>가까운 역</th><th class="num">거래 수</th></tr>` +
       rows.slice(0, st.shown).map(x => `<tr><td>${cLink(st.sgg, x.cid, x.apt)}<div class="note">${esc(x.dong)}</div></td><td class="num">${x.built || "-"}</td><td class="num">${x.area}㎡ <span class="note">(${pyeong(x.area)}평)</span></td>
         <td class="num">${won(x.peak[0])}<div class="note">${x.peak[1].slice(2).replace(/-/g, ".")}</div></td><td class="num"><b>${won(x.last[0])}</b><div class="note">${x.last[1].slice(2).replace(/-/g, ".")}</div></td>
-        <td class="num">${pctHtml((x.last[0] / x.peak[0] - 1) * 100)}</td><td class="num">${x.jr != null ? Math.round(x.jr) + "%" : `<span class="note">-</span>`}</td><td class="num">${x.n}</td></tr>`).join("")
+        <td class="num">${pctHtml((x.last[0] / x.peak[0] - 1) * 100)}</td><td class="num">${x.jr != null ? Math.round(x.jr) + "%" : `<span class="note">-</span>`}</td><td>${x.geo?.st?.[0] ? `${esc(x.geo.st[0][0])}<div class="note">도보 약 ${x.geo.st[0][2]}분</div>` : `<span class="note">-</span>`}</td><td class="num">${x.n}</td></tr>`).join("")
       : `<tr><td class="empty">거래된 단지가 없어요</td></tr>`;
     $("#xMore").innerHTML = rows.length > st.shown ? `<button class="btn" id="xMoreBtn">더 보기 (${st.shown} / ${rows.length}곳)</button>` : "";
     if ($("#xMoreBtn")) $("#xMoreBtn").onclick = () => { st.shown += 50; draw(); };
@@ -1693,6 +1695,33 @@ function renderSupply(el, S, sgg, name, nNotice, L) {
   };
   draw("u");
   $("#supT").onclick = (e) => { const bt2 = e.target.closest("button"); if (!bt2) return; $("#supT").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === bt2)); draw(bt2.dataset.v); };
+}
+
+
+// 단지 위치·주변 (OpenStreetMap 위치 + 학교알리미 좌표, 도보 시간은 어림값)
+const WALK_NOTE = "도보 시간은 직선거리에 1.3을 곱하고 시속 4km(분속 67m)로 나눈 어림값이에요. 실제 길찾기와 다를 수 있어요.";
+const isStationArea = (g) => g?.st?.[0] && g.st[0][2] <= 10;
+function mapLinks(c, sgg) {
+  const q = encodeURIComponent(`${regionName(sgg)} ${c.dong} ${c.apt}`);
+  const k = c.geo?.ll ? `https://map.kakao.com/link/map/${encodeURIComponent(c.apt)},${c.geo.ll[0]},${c.geo.ll[1]}` : `https://map.kakao.com/link/search/${q}`;
+  return `<a class="btn" target="_blank" rel="noopener" href="https://map.naver.com/p/search/${q}">네이버 지도</a><a class="btn" target="_blank" rel="noopener" href="${k}">카카오맵</a>`;
+}
+function renderGeo(el, c, sgg) {
+  const g = c.geo;
+  const fmtM = (m) => m >= 1000 ? (m / 1000).toFixed(1) + "km" : m + "m";
+  const row = (label, name, m, min) => `<div class="xkv"><span>${label} <b style="font-weight:600">${esc(name)}</b></span><span><b>도보 약 ${min}분</b> <span class="note">· ${fmtM(m)}</span></span></div>`;
+  if (!g) {
+    el.innerHTML = `<div class="row"><h2 style="margin:0">위치·주변</h2><span class="spacer"></span>${mapLinks(c, sgg)}</div>
+      <p class="note">이 단지는 지도 자료(OpenStreetMap)에서 위치를 찾지 못했어요. 지도 버튼으로 직접 확인해 주세요.</p>`;
+    return;
+  }
+  const st = g.st || [], sc = g.sc || {};
+  el.innerHTML = `<div class="row"><h2 style="margin:0">위치·주변</h2>${isStationArea(g) ? `<span class="badge b-high" style="background:var(--ink);color:var(--surface)">역세권</span>` : ""}<span class="spacer"></span>${mapLinks(c, sgg)}</div>
+    <div class="grid2" style="margin-top:6px">
+      <div><h3 class="note" style="margin:6px 0">가까운 역</h3>${st.length ? st.map(x => row("", x[0], x[1], x[2])).join("") : `<p class="note">2.5km 안에 역이 없어요</p>`}</div>
+      <div><h3 class="note" style="margin:6px 0">가까운 학교</h3>${["초", "중", "고"].map(l => sc[l] ? row(l, sc[l][0], sc[l][1], sc[l][2]) : `<div class="xkv"><span>${l}</span><span class="note">3km 안에 없음</span></div>`).join("")}</div>
+    </div>
+    <p class="note" style="margin-top:8px">${WALK_NOTE} 역세권은 가장 가까운 역까지 도보 10분 이내로 표시했어요. 위치 출처: © OpenStreetMap 기여자 (단지 이름으로 찾은 위치라 가끔 틀릴 수 있어요), 학교 위치: 학교알리미.</p>`;
 }
 
 // ------------------------------------------------------------------ 위쪽 시장 요약 띠

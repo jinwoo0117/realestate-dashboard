@@ -82,6 +82,11 @@ jobs:
           KOSIS_KEY: ${{ secrets.KOSIS_KEY }}
         run: python scripts/supply.py --store store
 
+      - name: 단지·역 위치 (OpenStreetMap, 30일에 한 번)
+        continue-on-error: true
+        timeout-minutes: 30
+        run: python scripts/geo.py --store store
+
       - name: 화면용 집계 만들기
         run: |
           mkdir -p site

@@ -274,6 +274,18 @@ def main():
     for obj in per_sgg.values():
         for c in obj.values():
             c["trades"].sort(key=lambda t: t[0], reverse=True)
+    # 단지 위치·가까운 역·학교 (OpenStreetMap 이름 맞추기 + 학교알리미 좌표, 도보 시간은 어림값)
+    if (store / "osm.json").exists() and (store / "schools.json").exists():
+        import nearby
+        osm = json.loads((store / "osm.json").read_text(encoding="utf-8"))
+        sch = json.loads((store / "schools.json").read_text(encoding="utf-8"))["schools"]
+        want = {cid: (sgg, c["apt"]) for sgg, obj in per_sgg.items() for cid, c in obj.items()}
+        geo, matched = nearby.build(osm, sch, want)
+        for sgg, obj in per_sgg.items():
+            for cid, c in obj.items():
+                if cid in geo:
+                    c["geo"] = geo[cid]
+        print(f"단지 위치 찾음: {matched}/{len(want)}곳 (OpenStreetMap 이름 기준)")
     for sgg, obj in per_sgg.items():
         dump(out / "complex" / f"{sgg}.json", obj)
     ranking.sort(key=lambda x: x[11])
