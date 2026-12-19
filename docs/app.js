@@ -590,13 +590,14 @@ const fmtDate = (s) => s ? `${+s.slice(5, 7)}.${+s.slice(8, 10)}` : "";
 const fmtRange = (a) => !a ? "" : Array.isArray(a) ? (a[0] && a[1] && a[0] !== a[1] ? `${fmtDate(a[0])}~${fmtDate(a[1])}` : fmtDate(a[0] || a[1])) : fmtDate(a);
 const firstOf = (a) => Array.isArray(a) ? a[0] : a;
 
-function applyEvents(notices, today, days = 30) {
+function applyEvents(notices, today, days = 14) {
   const until = new Date(today); until.setDate(until.getDate() + days);
   const untilS = until.toISOString().slice(0, 10), ev = [];
   for (const n of notices) {
     const d = n.dates || {};
-    const items = [["특별공급", firstOf(d.special)], ["1순위 해당지역", d.rank1Local], ["1순위 기타지역", d.rank1Etc], ["2순위", d.rank2Local],
-                   ["당첨자 발표", d.winner], ["계약", firstOf(d.contract)]];
+    const same = d.rank1Local && d.rank1Local === d.rank1Etc;
+    const items = [["특별공급", firstOf(d.special)], [same ? "1순위" : "1순위 해당지역", d.rank1Local], ["1순위 기타지역", same ? null : d.rank1Etc], ["2순위", d.rank2Local],
+                   ["당첨자 발표", d.winner]];
     if (n.kind === "remndr") items.splice(0, 4, ["무순위 접수", firstOf(d.receipt)]);
     for (const [label, date] of items) if (date && date >= today && date <= untilS) ev.push({ date, label, n });
   }
@@ -613,7 +614,7 @@ async function renderApply(app) {
   const counts = {}; for (const n of all) { const s = applyStatus(n, today); counts[s] = (counts[s] || 0) + 1; }
   app.innerHTML = `
     <section class="panel">
-      <h2>다가오는 청약 일정 <span class="note">(30일)</span></h2>
+      <div class="row"><h2 style="margin:0">다가오는 청약 일정</h2><span class="spacer"></span><div class="seg" id="aDays"><button class="on" data-v="14">2주</button><button data-v="30">한 달</button></div></div>
       <div id="events"></div>
     </section>
     <section class="panel">
@@ -627,8 +628,8 @@ async function renderApply(app) {
     <p class="note">분양가는 주택형별 최고가예요. 평당 분양가는 전용면적 기준이고, '신축 시세'는 같은 지역에서 준공 5년 이내 아파트의 최근 3개월 중위 평당가(전용 기준)예요. 경쟁률·당첨 가점은 청약홈에 올라온 뒤에 보여요. 신청 전에는 반드시 청약홈 공고문을 확인하세요.</p>`;
 
   const drawEvents = () => {
-    const ev = applyEvents(all.filter(n => (!st.sido || n.sido === st.sido) && (st.remndr || n.kind !== "remndr")), today);
-    if (!ev.length) { $("#events").innerHTML = `<div class="empty">30일 안에 잡힌 일정이 없어요</div>`; return; }
+    const ev = applyEvents(all.filter(n => (!st.sido || n.sido === st.sido) && (st.remndr || n.kind !== "remndr")), today, st.days || 14);
+    if (!ev.length) { $("#events").innerHTML = `<div class="empty">이 기간에 잡힌 일정이 없어요</div>`; return; }
     let html = "", last = "";
     for (const e of ev) {
       if (e.date !== last) { const dd = new Date(e.date); html += `<div class="ev-date">${fmtDate(e.date)} <span>${"일월화수목금토"[dd.getDay()]}${e.date === today ? " · 오늘" : ""}</span></div>`; last = e.date; }
@@ -641,13 +642,13 @@ async function renderApply(app) {
     const types = (n.types || []).filter(t => t.excl);
     if (!types.length) return "";
     const comp = n.competition || [], sc = n.scores || [];
-    const rate = (t) => { const r = comp.find(c => c.type === t.type && String(c.rank) === "1" && /해당/.test(c.reside || "")) || comp.find(c => c.type === t.type && String(c.rank) === "1"); return r?.rate ? `${r.rate}` : ""; };
-    const sco = (t) => { const r = sc.find(c => c.type === t.type && /해당/.test(c.reside || "")) || sc.find(c => c.type === t.type); return r?.min ? `${r.min}점 <span class="note">(평균 ${r.avg ?? "-"})</span>` : ""; };
+    const rate = (t) => { const r = comp.find(c => c.type === t.type && String(c.rank) === "1" && /해당/.test(c.reside || "")) || comp.find(c => c.type === t.type && String(c.rank) === "1"); if (!r?.rate || r.rate === "-") return ""; const m = String(r.rate).match(/△\s*([\d,]+)/); return m ? `<span class="down">미달 ${m[1]}</span>` : `${r.rate} : 1`; };
+    const sco = (t) => { const r = sc.find(c => c.type === t.type && /해당/.test(c.reside || "")) || sc.find(c => c.type === t.type); return r?.min && r.min !== "-" ? `${r.min}점 <span class="note">(평균 ${r.avg && r.avg !== "-" ? r.avg : "-"})</span>` : ""; };
     const newPpy = n.ref?.newPpy;
     const hasComp = comp.length || sc.length;
     return `<div class="tbl-wrap"><table><tr><th>주택형 (전용)</th><th class="num">공급</th><th class="num">분양가 (최고)</th><th class="num">평당 분양가</th><th class="num">신축 시세 대비</th>${hasComp ? `<th class="num">1순위 경쟁률</th><th class="num">당첨 최저 가점</th>` : ""}</tr>` +
       types.map(t => `<tr><td>${t.excl}㎡ (${pyeong(t.excl)}평) <span class="note">${esc(String(t.type).replace(/^0+/, ""))}</span></td><td class="num">${t.supply ?? ""}</td><td class="num"><b>${t.price ? won(t.price) : "-"}</b></td>
-        <td class="num">${t.ppy ? won(t.ppy) : "-"}</td><td class="num">${t.ppy && newPpy ? pctHtml((t.ppy / newPpy - 1) * 100) : "-"}</td>${hasComp ? `<td class="num">${rate(t) ? rate(t) + " : 1" : "-"}</td><td class="num">${sco(t) || "-"}</td>` : ""}</tr>`).join("") + `</table></div>`;
+        <td class="num">${t.ppy ? won(t.ppy) : "-"}</td><td class="num">${t.ppy && newPpy ? pctHtml((t.ppy / newPpy - 1) * 100) : "-"}</td>${hasComp ? `<td class="num">${rate(t) || "-"}</td><td class="num">${sco(t) || "-"}</td>` : ""}</tr>`).join("") + `</table></div>`;
   };
 
   const drawNotices = () => {
@@ -680,6 +681,7 @@ async function renderApply(app) {
   drawEvents(); drawNotices();
   const segClick = (id, fn) => { $(id).onclick = (e) => { const b = e.target.closest("button"); if (!b) return; $(id).querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); fn(b.dataset.v); }; };
   segClick("#aStatus", (v) => { st.status = v; drawNotices(); });
+  segClick("#aDays", (v) => { st.days = +v; drawEvents(); });
   segClick("#aSido", (v) => { st.sido = v; drawEvents(); drawNotices(); });
   $("#aRem").onchange = (e) => { st.remndr = e.target.checked; drawEvents(); drawNotices(); };
   $("#events").onclick = (e) => {

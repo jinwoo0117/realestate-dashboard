@@ -61,7 +61,7 @@ def fetch_xml(code, ym, page, key):
         "pageNo": page, "numOfRows": ROWS,
     })
     last_err = None
-    for attempt in range(3):
+    for attempt in range(5):
         try:
             with urllib.request.urlopen(f"{API_URL}?{params}", timeout=20) as resp:
                 FAIL_STREAK[0] = 0
@@ -69,7 +69,7 @@ def fetch_xml(code, ym, page, key):
         except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
             # 'Remote end closed connection' 같은 끊김도 다시 시도한다
             last_err = e
-            time.sleep(2 * (attempt + 1))
+            time.sleep([3, 6, 12, 20, 0][attempt])
     FAIL_STREAK[0] += 1
     if FAIL_STREAK[0] >= 10:
         raise Unreachable(f"공공데이터포털 서버에 10번 연달아 연결하지 못했어요 ({last_err})")

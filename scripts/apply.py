@@ -168,8 +168,6 @@ def main():
                         got = call(CMPET, op, key, {"cond[HOUSE_MANAGE_NO::EQ]": n["id"]})
                         if got:
                             n[field] = [conv(r) for r in got]
-                            if not prev.get(f"_{field}_shown"):
-                                print(f"{op} 필드:", ", ".join(got[0].keys()), flush=True)
                     except Exception as e:
                         errors.append(str(e))
             notices[n["id"]] = n
