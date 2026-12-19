@@ -568,6 +568,7 @@ async function renderRegions(app, focus) {
       <div class="row" style="margin-top:12px">
         <button class="btn" id="toCompare">비교 추이에 추가</button>
         <button class="btn" id="toRank">이 지역 하락률 순위</button>
+        <a class="btn" href="#/schools/${esc(code)}">이 지역 학교</a>
       </div>`;
     if (r) {
       const nominal = r.m.map(x => x[1] >= 3 ? x[3] : null);
@@ -1391,6 +1392,63 @@ function setupSearch() {
   box.onblur = () => setTimeout(() => { res.hidden = true; }, 150);
 }
 
+// ------------------------------------------------------------------ 화면: 학교 (학교알리미)
+const schoolState = { level: "중", sido: "", region: "", sort: "net", q: "", shown: 50 };
+const SCHOOL_PARENT = { "41591": "41590", "41593": "41590", "41595": "41590", "41597": "41590", "41192": "41190", "41194": "41190", "41196": "41190",
+  "28125": "28110", "28155": "28110", "28275": "28260", "28290": "28260" };
+async function renderSchools(app, regionArg) {
+  const D = await load("schools.json").catch(() => null);
+  if (!D) { app.innerHTML = `<section class="panel"><div class="empty">학교 정보를 아직 받지 못했어요. 다음 자동 실행 뒤에 보여요.</div></section>`; return; }
+  const S = rowsToObjs(D.columns, D.rows), st = schoolState;
+  if (regionArg) { st.region = regionArg; st.sido = sidoOf(regionArg); }
+  const regOpts = () => `<option value="">${st.sido || "수도권"} 전체</option>` + Object.entries(LATEST.regionNames)
+    .filter(([c]) => (!st.sido || sidoOf(c) === st.sido) && !["28110", "28140", "28260", "41190", "41590"].includes(c))
+    .sort((a, b) => a[1].localeCompare(b[1], "ko")).map(([c, n]) => `<option value="${c}"${c === st.region ? " selected" : ""}>${esc(n)}</option>`).join("");
+  app.innerHTML = `
+    <div class="row">
+      <div class="seg" id="sLevel">${["초", "중"].map(v => `<button class="tab${v === st.level ? " on" : ""}" data-v="${v}">${v}등학교</button>`).join("")}</div>
+      <div class="seg" id="sSido">${["", "서울", "경기", "인천"].map(v => `<button class="tab${v === st.sido ? " on" : ""}" data-v="${v}">${v || "수도권"}</button>`).join("")}</div>
+      <select id="sRegion">${regOpts()}</select>
+      <input type="search" id="sQ" placeholder="학교 이름" value="${esc(st.q)}">
+    </div>
+    <section class="cards" id="sCards"></section>
+    <section class="panel">
+      <div class="row"><h2 style="margin:0">학교 순위</h2><span class="spacer"></span>
+        <div class="seg" id="sSort">${[["net", "전입이 많은 순"], ["students", "학생 많은 순"], ["perClass", "학급당 학생 적은 순"]].map(([v, l]) => `<button class="tab${v === st.sort ? " on" : ""}" data-v="${v}">${l}</button>`).join("")}</div></div>
+      <div class="tbl-wrap"><table id="sTbl"></table></div>
+      <button class="btn" id="sMore" hidden style="margin-top:12px">더 보기</button>
+    </section>
+    <p class="note"><b>전입이 많은 순</b>은 1년 동안 전학 온 학생에서 전학 간 학생을 뺀 수를 전체 학생 수로 나눈 값(순전입률)이에요. 전입이 많은 학교는 그 학교에 보내려고 이사 오는 수요가 많다는 신호로 흔히 쓰지만, 새 아파트 입주처럼 다른 이유도 있어요. 학생 수 100명 미만 학교는 순위에서 뺐어요.
+    특목고·자사고 진학률 같은 졸업생 진로 자료는 학교알리미 오픈API로 제공되지 않아 넣지 못했어요. 학교별 진학 실적은 학교알리미 사이트에서 확인하세요.<br>
+    출처: 학교알리미 정보공시(한국교육학술정보원) · ${D.updatedAt} 수집</p>`;
+  const inRegion = (s) => !st.region || s.sgg === st.region || s.sgg === SCHOOL_PARENT[st.region] || (st.region === "28125" && s.sgg === "28140");
+  const draw = () => {
+    let L = S.filter(s => s.level === st.level && (!st.sido || sidoOf(s.sgg) === st.sido) && inRegion(s) && (!st.q || s.name.includes(st.q)));
+    const big = L.filter(s => (s.students || 0) >= 100);
+    const avg = (xs) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+    const pc = avg(big.map(s => s.perClass).filter(x => x)), nets = big.filter(s => s.net != null);
+    $("#sCards").innerHTML = card("학교 수", L.length.toLocaleString() + "곳", `${st.level}등학교`) +
+      card("평균 학급당 학생", pc ? pc.toFixed(1) + "명" : "-", "학생 100명 이상 학교") +
+      card("전입이 더 많은 학교", nets.filter(s => s.net > 0).length + "곳", `전체 ${nets.length}곳 중`) +
+      card("학생 수 합계", L.reduce((a, s) => a + (s.students || 0), 0).toLocaleString() + "명", "");
+    const key = { net: (s) => -(s.net ?? -1e9), students: (s) => -(s.students || 0), perClass: (s) => s.perClass || 1e9 }[st.sort];
+    const R = (st.sort === "net" ? big.filter(s => s.net != null) : big).sort((a, b) => key(a) - key(b));
+    $("#sTbl").innerHTML = R.length ? `<tr><th class="num">순위</th><th>학교</th><th>지역</th><th class="num">학생 수</th><th class="num">학급당 학생</th><th class="num">교사 1인당</th><th class="num">전입</th><th class="num">전출</th><th class="num">순전입률</th></tr>` +
+      R.slice(0, st.shown).map((s, i) => `<tr><td class="num">${i + 1}</td><td>${s.home ? `<a href="${esc(s.home)}" target="_blank" rel="noopener">${esc(s.name)}</a>` : esc(s.name)}<div class="note">${esc(s.found || "")}${s.coedu ? " · " + esc(s.coedu) : ""}</div></td><td>${esc(regionName(s.sgg))}<div class="note">${esc((s.addr || "").split(" ").slice(2, 4).join(" "))}</div></td>
+        <td class="num">${s.students?.toLocaleString() ?? "-"}</td><td class="num">${s.perClass?.toFixed(1) ?? "-"}</td><td class="num">${s.perTeacher?.toFixed(1) ?? "-"}</td>
+        <td class="num">${s.moveIn ?? "-"}</td><td class="num">${s.moveOut ?? "-"}</td><td class="num">${s.net == null ? "-" : pctHtml(s.net)}</td></tr>`).join("")
+      : `<tr><td class="empty">조건에 맞는 학교가 없어요</td></tr>`;
+    $("#sMore").hidden = R.length <= st.shown;
+  };
+  draw();
+  const seg2 = (id, k, after) => { $(id).onclick = (e) => { const b = e.target.closest("button"); if (!b) return; st[k] = b.dataset.v; st.shown = 50; $(id).querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === b)); after && after(); draw(); }; };
+  seg2("#sLevel", "level"); seg2("#sSort", "sort");
+  seg2("#sSido", "sido", () => { st.region = ""; $("#sRegion").innerHTML = regOpts(); });
+  $("#sRegion").onchange = (e) => { st.region = e.target.value; st.shown = 50; draw(); };
+  $("#sQ").oninput = (e) => { st.q = e.target.value.trim(); st.shown = 50; draw(); };
+  $("#sMore").onclick = () => { st.shown += 50; draw(); };
+}
+
 async function route() {
   hideTip();
   const h = location.hash.replace(/^#\/?/, "");
@@ -1404,6 +1462,7 @@ async function route() {
     else if (page === "money") await renderMoney(app, a, b);
     else if (page === "rent") await renderRent(app);
     else if (page === "top") await renderTop(app);
+    else if (page === "schools") await renderSchools(app, a);
     else if (page === "guide") renderGuide(app);
     else if (page === "ranking") await renderRanking(app);
     else if (page === "regions") await renderRegions(app, a);

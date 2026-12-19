@@ -308,6 +308,18 @@ def main():
         news = json.loads((store / "news.json").read_text(encoding="utf-8"))
         news.pop("log", None)
         dump(out / "news.json", news)
+    if (store / "schools.json").exists():
+        sc = json.loads((store / "schools.json").read_text(encoding="utf-8"))
+        rows = []
+        for x in sc["schools"]:
+            tot, mi, mo = x.get("total") or x.get("students"), x.get("moveIn"), x.get("moveOut")
+            net = round((mi - mo) / tot * 100, 1) if tot and mi is not None and mo is not None else None
+            rows.append([x["code"], x["name"], x["level"], x["sgg"], x.get("addr", ""), x.get("lat"), x.get("lng"),
+                         x.get("students"), x.get("perClass"), x.get("perTeacher"), mi, mo, net, x.get("found"),
+                         x.get("coedu"), x.get("home", ""), x.get("year10")])
+        dump(out / "schools.json", {"updatedAt": sc["updatedAt"], "columns": [
+            "code", "name", "level", "sgg", "addr", "lat", "lng", "students", "perClass", "perTeacher",
+            "moveIn", "moveOut", "net", "found", "coedu", "home", "year"], "rows": rows})
     print(f"집계 완료: 최근 거래 {len(latest_rows)}건, 단지 {len(complexes)}개, 순위 {len(ranking)}줄, "
           f"보관 {len(months)}개월")
 
