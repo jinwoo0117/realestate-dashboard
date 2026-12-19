@@ -9,5 +9,5 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: python scripts/kosis_probe.py
+      - run: python scripts/supply.py --store /tmp/st && python -c "import json;d=json.load(open('/tmp/st/supply.json'));print({k:(v.get('cityLevel') if isinstance(v,dict) else v) for k,v in d.items()})"
         env: { KOSIS_KEY: "${{ secrets.KOSIS_KEY }}" }
