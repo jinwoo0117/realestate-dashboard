@@ -195,9 +195,9 @@ async function renderHome(app) {
     <section class="panel" id="glance"></section>
     <section class="panel" id="idxPanel"></section>
     <section class="panel">
-      <h2>지역별 거래량 (최근 30일, 계약일 기준)</h2>
-      <div class="row"><div class="seg" id="barTabs">${["", "서울", "경기", "인천"].map(v => `<button class="tab${v === homeState.barSido ? " on" : ""}" data-v="${v}">${v || "시도별"}</button>`).join("")}</div></div>
-      <div class="bars" id="bars"></div>
+      <div class="row" style="margin:0 0 10px"><h2 style="margin:0">어디서 많이 팔렸나</h2><span class="note">최근 30일 · 계약일 기준</span><span class="spacer"></span>
+        <div class="seg" id="barTabs">${["", "서울", "경기", "인천"].map(v => `<button class="tab${v === homeState.barSido ? " on" : ""}" data-v="${v}">${v || "수도권"}</button>`).join("")}</div></div>
+      <div id="bars"></div>
     </section>
     <section class="panel">
       <h2>실거래 목록</h2>
@@ -210,7 +210,7 @@ async function renderHome(app) {
         <select id="fArea">${BUCKETS.map(([v, l]) => `<option value="${v}"${v === homeState.area ? " selected" : ""}>${l}</option>`).join("")}</select>
         <input type="search" id="fApt" placeholder="아파트 이름 검색" value="${esc(homeState.q)}">
       </div>
-      <div class="tbl-wrap"><table id="tbl"></table></div>
+      <ul class="tlist" id="tbl"></ul>
       <button class="btn" id="more" hidden style="margin-top:12px">더 보기</button>
     </section>`;
   renderBars(); fillRegionSelect(); renderTable();
@@ -242,16 +242,29 @@ function card(label, value, hint, ic) {
 
 function renderBars() {
   const from = new Date(LATEST.today); from.setDate(from.getDate() - 30);
-  const fromS = from.toISOString().slice(0, 10), counts = {};
+  const fromS = from.toISOString().slice(0, 10), bySido = {}, bySgg = {};
+  const add = (o, k, t) => { (o[k] ||= []).push(t.price / (t.area / 3.3058)); };
   for (const t of TRADES) {
     if (t.cancel || t.date < fromS) continue;
-    if (homeState.barSido && sidoOf(t.sgg) !== homeState.barSido) continue;
-    const k = homeState.barSido ? regionName(t.sgg) : sidoOf(t.sgg);
-    counts[k] = (counts[k] || 0) + 1;
+    add(bySido, sidoOf(t.sgg), t);
+    if (!homeState.barSido || sidoOf(t.sgg) === homeState.barSido) add(bySgg, t.sgg, t);
   }
-  const rows = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-  const max = Math.max(1, ...rows.map(r => r[1]));
-  $("#bars").innerHTML = rows.length ? rows.map(([k, v]) => `<div class="bar-row"><span>${esc(k)}</span><div class="bar" style="width:${v / max * 100}%"></div><span class="num">${v.toLocaleString()}건</span></div>`).join("") : `<div class="empty">거래가 없어요</div>`;
+  const medOf = (a) => { const x = [...a].sort((p, q) => p - q); return x.length ? x[Math.floor(x.length / 2)] : null; };
+  const total = Object.values(bySido).reduce((n, a) => n + a.length, 0);
+  if (!total) { $("#bars").innerHTML = `<div class="empty">거래가 없어요</div>`; return; }
+  const SC = { "서울": "var(--cat-1)", "경기": "var(--cat-2)", "인천": "var(--cat-3)" };
+  const sidos = ["서울", "경기", "인천"].filter(k => bySido[k]);
+  const top = Object.entries(bySgg).sort((a, b) => b[1].length - a[1].length).slice(0, 10);
+  const maxT = Math.max(1, ...top.map(r => r[1].length));
+  $("#bars").innerHTML = `
+    <div class="vol-share" role="img" aria-label="시도별 거래 비중">${sidos.map(k => `<div style="flex:${bySido[k].length};background:${SC[k]}" title="${k} ${bySido[k].length.toLocaleString()}건"></div>`).join("")}</div>
+    <div class="vol-tiles">${sidos.map(k => `<button class="vol-tile${homeState.barSido === k ? " on" : ""}" data-v="${k}"><span class="vt-name"><i style="background:${SC[k]}"></i>${k}</span>
+      <b>${bySido[k].length.toLocaleString()}<small>건</small></b><span class="vt-sub">${Math.round(bySido[k].length / total * 100)}% · 평당 중위 ${eokShort(medOf(bySido[k]))}</span></button>`).join("")}</div>
+    <h3 style="margin:16px 0 8px">${homeState.barSido || "수도권"} 시군구 거래 TOP 10</h3>
+    <ol class="vol-top">${top.map(([code, a], i) => `<li class="link" data-go="#/explore/${code}"><span class="vr">${i + 1}</span><span class="vn">${esc(regionName(code))}</span>
+      <span class="vb"><i style="width:${a.length / maxT * 100}%"></i></span><span class="vc"><b>${a.length.toLocaleString()}</b>건</span><span class="vp">평당 ${eokShort(medOf(a))}</span></li>`).join("")}</ol>
+    <p class="note">평당 중위 = 거래가 ÷ 전용면적(평)의 가운데 값. 최근 거래는 신고가 늦게 들어와(최대 30일) 앞으로 더 늘어요. 실거래 기준.</p>`;
+  $("#bars").querySelectorAll(".vol-tile").forEach(b => b.onclick = () => { homeState.barSido = homeState.barSido === b.dataset.v ? "" : b.dataset.v; $("#barTabs").querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x.dataset.v === homeState.barSido)); renderBars(); });
 }
 
 function fillRegionSelect() {
@@ -273,14 +286,17 @@ function renderTable() {
   });
   if (st.view === "cancel") rows.sort((a, b) => (b.cancelDate || "").localeCompare(a.cancelDate || ""));
   const tbl = $("#tbl");
-  if (!rows.length) { tbl.innerHTML = `<tr><td class="empty">조건에 맞는 거래가 없어요</td></tr>`; $("#more").hidden = true; return; }
-  tbl.innerHTML = `<tr><th></th><th>계약일</th><th>지역</th><th>아파트</th><th class="num">전용(평)</th><th class="num">층</th><th class="num">거래가</th><th class="num">직전 최고 대비</th><th>구분</th></tr>` +
-    rows.slice(0, st.shown).map(t => {
-      const diff = t.prevMax ? pctHtml((t.price / t.prevMax - 1) * 100) : "";
-      const badges = (t.newHigh ? `<span class="badge b-high">신고가</span>` : "") + (t.firstSeen === LATEST.today ? `<span class="badge b-new">NEW</span>` : "") + (t.cancel ? `<span class="badge b-cancel">해제</span>` : "");
-      return `<tr><td>${starC({ cid: t.cid, sgg: t.sgg, apt: t.apt, dong: t.dong })}</td><td>${t.date.slice(5)}</td><td>${esc(regionName(t.sgg))} ${esc(t.dong)}</td><td>${cLink(t.sgg, t.cid, t.apt)}${badges}</td>` +
-        `<td class="num">${t.area}㎡ (${pyeong(t.area)})</td><td class="num">${t.floor ?? ""}</td><td class="num"><b>${won(t.price)}</b></td><td class="num">${diff}</td><td>${t.cancel ? `<span class="note">해제 ${esc(t.cancelDate || "")}</span>` : esc(t.type)}</td></tr>`;
-    }).join("");
+  if (!rows.length) { tbl.innerHTML = `<li class="empty">조건에 맞는 거래가 없어요</li>`; $("#more").hidden = true; return; }
+  tbl.innerHTML = rows.slice(0, st.shown).map(t => {
+    const d = t.prevMax ? (t.price / t.prevMax - 1) * 100 : null;
+    const badges = (t.newHigh ? `<span class="badge b-high">신고가</span>` : "") + (t.firstSeen === LATEST.today ? `<span class="badge b-new">NEW</span>` : "")
+      + (t.cancel ? `<span class="badge b-cancel">해제</span>` : "") + (t.type === "직거래" ? `<span class="badge b-direct">직거래</span>` : "");
+    const ppy = t.price / (t.area / 3.3058);
+    return `<li class="trow"><div class="tr-star">${starC({ cid: t.cid, sgg: t.sgg, apt: t.apt, dong: t.dong })}</div>
+      <div class="tr-main"><div class="tr-name">${cLink(t.sgg, t.cid, t.apt)}${badges}</div>
+        <div class="tr-meta">${esc(regionName(t.sgg))} ${esc(t.dong)} · 전용 ${Math.round(t.area)}㎡(${pyeong(t.area)}평) · ${t.floor ?? "-"}층 · ${t.date.slice(5).replace("-", ".")}${t.cancel ? ` · 해제 ${esc(t.cancelDate || "")}` : ""}</div></div>
+      <div class="tr-price"><b>${won(t.price)}</b><span>평당 ${eokShort(ppy)}${d != null && Math.abs(d) >= 0.05 ? ` · <em class="${d >= 0 ? "up" : "down"}">최고 대비 ${d >= 0 ? "+" : ""}${d.toFixed(1)}%</em>` : ""}</span></div></li>`;
+  }).join("");
   $("#more").hidden = rows.length <= st.shown;
   $("#more").textContent = `더 보기 (${(rows.length - st.shown).toLocaleString()}건 남음)`;
 }
@@ -2429,10 +2445,30 @@ function eraStats(H, era, months) {
 }
 const ymNum = (ym) => +ym.slice(0, 4) * 12 + (+ym.slice(4) - 1);
 
+const ERA_EVENTS = [
+  ["198904", "1기 신도시 발표", "분당·일산 등 주택 200만 호 계획. 1991년부터 입주가 시작되며 집값이 안정됐어요."],
+  ["199711", "외환위기", "IMF 구제금융. 금리가 치솟고 기업이 무너지며 1998년 집값이 크게 내렸어요."],
+  ["200310", "10·29 대책", "종합부동산세 도입 예고. 이후 8·31(2005), 3·30(2006) 등 규제가 이어졌어요."],
+  ["200809", "글로벌 금융위기", "리먼 브러더스 파산. 수도권 집값이 2010~2012년 약세로 돌아섰어요."],
+  ["201409", "9·1 대책", "재건축 연한 단축(40→30년), LTV·DTI 완화(2014.8)와 함께 회복의 계기가 됐어요."],
+  ["201708", "8·2 대책", "투기과열지구 지정, 다주택 양도세 중과. 이후 9·13(2018), 12·16(2019)로 강화됐어요."],
+  ["202005", "기준금리 0.5%", "코로나19로 역대 최저 금리. 2020~2021년 집값이 크게 올랐어요."],
+  ["202207", "금리 빅스텝", "기준금리를 한 번에 0.5%p 올렸어요. 2022 하반기~2023 초 집값이 크게 내렸어요."],
+  ["202510", "10·15 대책", "서울 전역·경기 12곳 규제지역·토지거래허가구역, 대출 한도 축소."],
+];
+const eraView = { real: false, ev: null };
+function eraSeries(H, months) {
+  const S = Object.fromEntries(H.series.seoulApt.points), K = Object.fromEntries(H.series.korApt?.points || []);
+  const C = Object.fromEntries(H.series.cpi?.points || []);
+  if (!eraView.real || !H.series.cpi) return { S, K };
+  const last = C[months.findLast(m => C[m] != null)];
+  const adj = (M) => Object.fromEntries(months.filter(m => M[m] != null && C[m] != null).map(m => [m, M[m] * last / C[m]]));
+  return { S: adj(S), K: adj(K) };
+}
 function eraChart(el, H, months, onPick) {
-  const W = Math.max(320, el.clientWidth), Hh = W < 560 ? 280 : 320, m = { l: 44, r: W < 560 ? 40 : 52, t: 40, b: 26 };
+  const W = Math.max(320, el.clientWidth), small = W < 560, Hh = small ? 270 : 340, m = { l: 40, r: small ? 38 : 50, t: small ? 18 : 48, b: 26 };
   const iw = W - m.l - m.r, ih = Hh - m.t - m.b, n = months.length;
-  const S = Object.fromEntries(H.series.seoulApt.points), K = Object.fromEntries(H.series.korApt?.points || []), R = Object.fromEntries(H.series.rate?.points || []);
+  const { S, K } = eraSeries(H, months), R = Object.fromEntries(H.series.rate?.points || []);
   const vs = months.flatMap(ym => [S[ym], K[ym]]).filter(v => v != null);
   const ticks = niceTicks(0, Math.max(...vs)), y1 = ticks.at(-1);
   const X = (i) => m.l + (i / (n - 1)) * iw, Y = (v) => m.t + ih - (v / y1) * ih, idx = (ym) => Math.max(0, Math.min(n - 1, ymNum(ym) - ymNum(months[0])));
@@ -2440,15 +2476,15 @@ function eraChart(el, H, months, onPick) {
   ERAS.forEach(er => {
     const a = X(idx(er.s)), b = X(er.e ? idx(er.e) : n - 1), w = b - a;
     if (w <= 0) return;
-    const on = er.id === eraState.sel;
-    svg += `<g class="era${on ? " on" : ""}" data-id="${er.id}"><rect x="${a}" y="${m.t}" width="${w}" height="${ih}" fill="${LEAN_COLOR[er.lean]}" opacity="${on ? .22 : .08}"/>`
-      + `<rect x="${a + 1}" y="${m.t - 8}" width="${Math.max(1, w - 2)}" height="6" rx="2" fill="${LEAN_COLOR[er.lean]}"/>`
-      + (w > 30 && !er.short ? `<text class="era-name" x="${a + w / 2}" y="${m.t - 14}" text-anchor="middle">${esc(W < 560 && w < 48 ? er.name.slice(0, 1) : er.name)}</text>` : "")
+    const on = er.id === eraState.sel, st = eraStats(H, er, months);
+    svg += `<g class="era${on ? " on" : ""}" data-id="${er.id}"><rect x="${a}" y="${m.t}" width="${w}" height="${ih}" fill="${LEAN_COLOR[er.lean]}" opacity="${on ? .30 : .13}"/>`
+      + `<line x1="${a}" x2="${a}" y1="${m.t}" y2="${m.t + ih}" stroke="var(--surface)" stroke-width="2"/>`
+      + (!small && w > 34 && !er.short ? `<text class="era-name" x="${a + w / 2}" y="${m.t - 26}" text-anchor="middle">${esc(er.name)}</text><text class="era-pct ${st.seoul >= 0 ? "up" : "down"}" x="${a + w / 2}" y="${m.t - 10}" text-anchor="middle">${st.seoul >= 0 ? "+" : ""}${Math.round(st.seoul)}%</text>` : "")
       + `<rect class="era-hit" x="${a}" y="0" width="${w}" height="${m.t}" fill="transparent"/></g>`;
   });
   svg += `<g class="axis">`;
   for (const t of ticks) svg += `<line class="gridline" x1="${m.l}" x2="${m.l + iw}" y1="${Y(t)}" y2="${Y(t)}"/><text x="${m.l - 8}" y="${Y(t) + 4}" text-anchor="end">${t}</text>`;
-  months.forEach((ym, i) => { const y = +ym.slice(0, 4); if (ym.endsWith("01") && y % (W < 560 ? 10 : 5) === 0) svg += `<text x="${X(i)}" y="${Hh - 6}" text-anchor="middle">${y}</text>`; });
+  months.forEach((ym, i) => { const y = +ym.slice(0, 4); if (ym.endsWith("01") && y % (small ? 10 : 5) === 0) svg += `<text x="${X(i)}" y="${Hh - 6}" text-anchor="middle">${y}</text>`; });
   svg += `<line class="baseline" x1="${m.l}" x2="${m.l + iw}" y1="${m.t + ih}" y2="${m.t + ih}"/></g>`;
   const path = (M) => months.map((ym, i) => M[ym] == null ? "" : `${i && M[months[i - 1]] != null ? "L" : "M"}${X(i).toFixed(1)},${Y(M[ym]).toFixed(1)}`).join("");
   const lines = [["서울", S, "var(--cat-1)"], ["전국", K, "var(--cat-2)"]];
@@ -2456,21 +2492,36 @@ function eraChart(el, H, months, onPick) {
   const ends = lines.map(([nm, M]) => ({ nm, y: Y(M[months.at(-1)] ?? 0) })).sort((a, b) => a.y - b.y);
   if (ends[1].y - ends[0].y < 14) ends[1].y = ends[0].y + 14;
   ends.forEach(e => { svg += `<text class="endlabel" x="${m.l + iw + 6}" y="${e.y + 4}">${e.nm}</text>`; });
+  ERA_EVENTS.forEach(([ym], k) => {
+    const i = idx(ym), v = S[ym] ?? S[months[i]]; if (v == null) return;
+    const on = eraView.ev === k, cy = Math.max(m.t + 10, Y(v) - 16);
+    svg += `<g class="ev${on ? " on" : ""}" data-k="${k}"><line x1="${X(i)}" x2="${X(i)}" y1="${cy + 8}" y2="${Y(v)}" stroke="var(--text)" stroke-width="1"/><circle cx="${X(i)}" cy="${cy}" r="${small ? 8 : 9}"/><text x="${X(i)}" y="${cy + 4}" text-anchor="middle">${k + 1}</text></g>`;
+  });
   svg += `<g class="hover" style="display:none"><line class="cross" y1="${m.t}" y2="${m.t + ih}"/>${lines.map(([, , c]) => `<circle class="dot" r="5" fill="${c}"/>`).join("")}</g>`;
   svg += `<rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="transparent" class="hit"/></svg>`;
   el.innerHTML = svg; el.classList.add("chart");
-  const sv = $("svg", el), hov = $(".hover", el), hit = $(".hit", el);
+  // 이벤트 원은 hit 영역 위로
+  const sv = $("svg", el); sv.querySelectorAll(".ev").forEach(g => sv.appendChild(g));
+  const hov = $(".hover", el), hit = $(".hit", el);
   const at = (ev) => { const r = sv.getBoundingClientRect(); return Math.max(0, Math.min(n - 1, Math.round(((ev.clientX - r.left) * (W / r.width) - m.l) / iw * (n - 1)))); };
   const eraOf = (ym) => ERAS.filter(er => er.s <= ym && (!er.e || ym < er.e)).at(-1);
+  const unit = eraView.real ? " (물가 반영)" : "";
   hit.addEventListener("mousemove", (ev) => {
     const i = at(ev), ym = months[i], er = eraOf(ym);
     hov.style.display = ""; $(".cross", hov).setAttribute("x1", X(i)); $(".cross", hov).setAttribute("x2", X(i));
     hov.querySelectorAll("circle").forEach((c, k) => { const v = lines[k][1][ym]; c.style.display = v == null ? "none" : ""; if (v != null) { c.setAttribute("cx", X(i)); c.setAttribute("cy", Y(v)); } });
-    showTip(`<b>${ym.slice(0, 4)}년 ${+ym.slice(4)}월</b>${er ? ` · ${esc(er.name)}` : ""}<br>서울 아파트 ${S[ym]?.toFixed(1) ?? "-"}<br>전국 아파트 ${K[ym]?.toFixed(1) ?? "-"}${R[ym] != null ? `<br>기준금리 ${R[ym].toFixed(2)}%` : ""}`, ev.pageX, ev.pageY);
+    showTip(`<b>${ym.slice(0, 4)}년 ${+ym.slice(4)}월</b>${er ? ` · ${esc(er.name)}` : ""}<br>서울 아파트 ${S[ym]?.toFixed(1) ?? "-"}${unit}<br>전국 아파트 ${K[ym]?.toFixed(1) ?? "-"}${R[ym] != null ? `<br>기준금리 ${R[ym].toFixed(2)}%` : ""}`, ev.pageX, ev.pageY);
   });
   hit.addEventListener("mouseleave", () => { hov.style.display = "none"; hideTip(); });
   hit.addEventListener("click", (ev) => { const er = eraOf(months[at(ev)]); if (er) onPick(er.id); });
   el.querySelectorAll(".era-hit").forEach(r => r.addEventListener("click", () => onPick(r.parentNode.dataset.id)));
+  el.querySelectorAll(".ev").forEach(g => g.addEventListener("click", () => { eraView.ev = eraView.ev === +g.dataset.k ? null : +g.dataset.k; eraChart(el, H, months, onPick); drawEvBox(); }));
+}
+function drawEvBox() {
+  const box = $("#evBox"); if (!box) return;
+  const e = eraView.ev == null ? null : ERA_EVENTS[eraView.ev];
+  box.innerHTML = e ? `<span class="evn">${eraView.ev + 1}</span><div><b>${e[0].slice(0, 4)}.${+e[0].slice(4)} ${esc(e[1])}</b><p>${esc(e[2])}</p></div>`
+    : `<span class="note">그래프의 번호 ①~⑨를 누르면 그때 무슨 일이 있었는지 나와요.</span>`;
 }
 
 async function renderEras(app) {
@@ -2484,7 +2535,10 @@ async function renderEras(app) {
     <section class="panel">
       <div class="glance-hero" style="margin:0 0 10px">${HOUSE_ART}<div><b>정권별 집값</b><p>1986년부터 서울·전국 아파트값이 어떻게 움직였는지 대통령 임기별로 나눠 봤어요. 띠 색은 대통령 소속 정당(여당) 계열이에요. 위쪽 띠나 표를 누르면 그때 정책과 배경이 나와요.</p></div></div>
       <div class="row legend-row">${["보수", "진보", "대행"].map(l => `<span class="lg"><i style="background:${LEAN_COLOR[l]}"></i>${LEAN_LABEL[l]}</span>`).join("")}<span class="lg"><i class="ln" style="background:var(--cat-1)"></i>서울 아파트</span><span class="lg"><i class="ln" style="background:var(--cat-2)"></i>전국 아파트</span></div>
+      <div class="row" style="margin:0 0 4px"><div class="seg" id="eraReal"><button class="${eraView.real ? "" : "on"}" data-v="0">그대로</button><button class="${eraView.real ? "on" : ""}" data-v="1"${H.series.cpi ? "" : " disabled"}>물가 반영</button></div><span class="note">물가 반영 = 그때 돈 가치를 지금 돈으로 바꿔 본 값</span></div>
       <div id="eraChart"></div>
+      <div class="ev-box" id="evBox"></div>
+      <div class="era-chips" id="eraChips"></div>
       <p class="note">통계값: KB 아파트 매매가격지수(2022년 1월 = 100, 월별). 100보다 크면 2022년 1월보다 비싸다는 뜻이에요. 실제 거래가가 아니에요. 출처: 한국은행 경제통계시스템(ECOS) 901Y062 · 자료 끝 ${lastTxt} · 받은 시각 ${esc(H.updatedAt || "")}</p>
     </section>
     <section class="panel">
@@ -2513,8 +2567,11 @@ async function renderEras(app) {
       <p class="note">정책 날짜는 정부 발표 기준이에요. 해석은 언론·연구에서 자주 나오는 설명을 요약한 것이고 정답이 아니에요.</p>`;
     app.querySelectorAll(".era-tbl tr[data-id]").forEach(tr => tr.classList.toggle("on", tr.dataset.id === eraState.sel));
   };
-  const pick = (id) => { eraState.sel = id; eraChart($("#eraChart"), H, months, pick); draw(); $("#eraDetail").scrollIntoView({ behavior: "smooth", block: "nearest" }); };
-  eraChart($("#eraChart"), H, months, pick);
+  let pick = (id) => { eraState.sel = id; eraChart($("#eraChart"), H, months, (x) => pick(x)); draw(); $("#eraDetail").scrollIntoView({ behavior: "smooth", block: "nearest" }); };
+  const chips = () => { $("#eraChips").innerHTML = rows.filter(r => !r.er.short).map(({ er, st }) => `<button class="era-chip${er.id === eraState.sel ? " on" : ""}" data-id="${er.id}"><i style="background:${LEAN_COLOR[er.lean]}"></i>${esc(er.name)} <b class="${st.seoul >= 0 ? "up" : "down"}">${st.seoul >= 0 ? "+" : ""}${Math.round(st.seoul)}%</b></button>`).join(""); $("#eraChips").querySelectorAll("button").forEach(b => b.onclick = () => pick(b.dataset.id)); };
+  const pick0 = pick; pick = (id) => { pick0(id); chips(); };
+  eraChart($("#eraChart"), H, months, pick); chips(); drawEvBox();
+  $("#eraReal").onclick = (e) => { const b = e.target.closest("button"); if (!b || b.disabled) return; eraView.real = b.dataset.v === "1"; $("#eraReal").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); eraChart($("#eraChart"), H, months, pick); };
   const R = Object.fromEntries(H.series.rate?.points || []), rm = months.filter(ym => ym >= "199905");
   if (rm.length) lineChart($("#rateLong"), { xs: rm, height: 160, series: [{ name: "기준금리", values: rm.map(ym => R[ym] ?? null), color: "var(--cat-1)" }], yFmt: v => v + "%", zeroBase: true, connectGaps: true, yearStep: $("#rateLong").clientWidth < 560 ? 10 : 2, tipRows: i => `<br>기준금리 ${R[rm[i]]?.toFixed(2) ?? "-"}%`, label: "기준금리 추이" });
   draw();
