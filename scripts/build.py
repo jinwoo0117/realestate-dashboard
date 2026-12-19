@@ -13,6 +13,7 @@
 import argparse
 import hashlib
 import json
+import math
 import statistics
 import sys
 from collections import defaultdict
@@ -148,7 +149,7 @@ def main():
             if ym in recent:
                 latest_rows.append([sgg, r[C["dong"]], r[C["apt"]], area, r[C["floor"]], price, r[C["date"]],
                                     r[C["type"]], cancel, r[C["cancelDate"]], r[C["firstSeen"]],
-                                    r[C["newHigh"]], r[C["prevMax"]], cid])
+                                    r[C["newHigh"]], r[C["prevMax"]], cid, (base, round(area))])
             if len(trades_by_base[base]) < 80:
                 trades_by_base[base].append([r[C["date"]], area, r[C["floor"]], price, r[C["aptDong"]],
                                              r[C["type"]], cancel])
@@ -170,6 +171,41 @@ def main():
                             heat[key][b][0].append(price)
                             heat[key][b][1].append(ppy)
 
+    # 3-1) 최근 거래마다 같은 단지·면적의 보관 기간 최고가를 붙인다 (주요 거래·하락 순위용)
+    peaks = {k: max(p for ym in v for p, _, _ in v[ym]) for k, v in by_area.items()}
+    for x in latest_rows:
+        x[14] = peaks.get(x[14])
+
+    # 3-2) 실거래 기반 가격지수: 같은 단지·같은 면적이 이번 달과 직전 비교 달에 모두 거래된 경우만 짝지어
+    #      가격 비율의 중앙값으로 지수를 이어 붙인다(첫 달 = 100). 통계값이며 공식 지수가 아님.
+    unit_key = defaultdict(set)
+    for (base, a) in by_area:
+        sgg = complexes[base]["sgg"]
+        if sgg in LEGACY:
+            continue
+        for key in (sgg, sido_of(sgg), "수도권"):
+            unit_key[key].add((base, a))
+    idx_out = {}
+    asc = sorted(months)
+    meds_all = {u: {ym: statistics.median([p for p, _, _ in v[ym]]) for ym in v} for u, v in by_area.items()}
+    for key, units in unit_key.items():
+        need = 8 if key in REGIONS else 20
+        meds = meds_all
+        series, last_ym, level = [], None, 100.0
+        for ym in asc:
+            if last_ym is None:
+                if sum(1 for u in units if ym in meds[u]) >= need:
+                    last_ym = ym
+                    series.append([ym, 100.0, 0])
+                continue
+            ratios = [math.log(meds[u][ym] / meds[u][last_ym]) for u in units if ym in meds[u] and last_ym in meds[u]]
+            if len(ratios) >= need:
+                level *= math.exp(statistics.median(ratios))
+                series.append([ym, round(level, 2), len(ratios)])
+                last_ym = ym
+        if len(series) >= 6:
+            idx_out[key] = series
+
     # 4) latest.json
     week_ago = (today_d - timedelta(days=7)).strftime("%Y-%m-%d")
     cancel_since = (today_d - timedelta(days=7)).strftime("%y.%m.%d")
@@ -190,7 +226,7 @@ def main():
         "source": "국토교통부 아파트 매매 실거래가 상세 자료 (공공데이터포털)",
         "regionNames": {k: v for k, v in REGIONS.items()},
         "columns": ["sgg", "dong", "apt", "area", "floor", "price", "date", "type", "cancel",
-                    "cancelDate", "firstSeen", "newHigh", "prevMax", "cid"],
+                    "cancelDate", "firstSeen", "newHigh", "prevMax", "cid", "peak"],
         "trades": latest_rows,
     })
 
@@ -266,7 +302,7 @@ def main():
     heat_out = {key: {b: [len(v[0]), med(v[0]), med(v[1])] for b, v in bs.items()} for key, bs in heat.items()}
     dump(out / "regions.json", {"months": all_months_asc, "buckets": ["전체"] + [b[0] for b in BUCKETS],
                                 "regions": regions_out, "heat": heat_out,
-                                "volMonths": [sorted(full), sorted(full_ago)]})
+                                "volMonths": [sorted(full), sorted(full_ago)], "idx": idx_out})
     build_apply(store, out, regions_out, today)
     if (store / "news.json").exists():
         news = json.loads((store / "news.json").read_text(encoding="utf-8"))

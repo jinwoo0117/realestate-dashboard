@@ -53,6 +53,8 @@ CATEGORIES = [  # 위에서부터 먼저 맞는 것 하나
 ECOS_SERIES = [
     ("base", "한국은행 기준금리", "722Y001", "M", "0101000"),
     ("mortgage", "주택담보대출 금리(예금은행, 신규취급)", "121Y006", "M", "BECBLA0302"),
+    ("usdkrw", "원/달러 환율(매매기준율)", "731Y001", "D", "0000001"),
+    ("cpi", "소비자물가지수(2020=100)", "901Y009", "M", "0"),
 ]
 
 
@@ -170,26 +172,54 @@ def collect_news(log):
     return out
 
 
+def ecos_windows(cycle, today, sample):
+    """조회 기간을 나눠요. 체험용 키는 한 번에 10줄만 주니까 10칸씩 잘라 여러 번 물어봐요."""
+    if cycle == "D":
+        days = [today - timedelta(days=i) for i in range(400 if not sample else 30, -1, -1)]
+        keys = [d.strftime("%Y%m%d") for d in days]
+        step = 10 if sample else 1000
+        if sample:  # 체험용 키: 최근 30일만 (주말 빼면 약 20일)
+            return [(keys[i], keys[min(i + 13, len(keys) - 1)]) for i in range(0, len(keys), 14)]
+        return [(keys[0], keys[-1])]
+    months = []
+    y, m = today.year, today.month
+    for _ in range(61):
+        months.append(f"{y}{m:02d}")
+        m -= 1
+        if m == 0:
+            y, m = y - 1, 12
+    months.reverse()
+    if not sample:
+        return [(months[0], months[-1])]
+    return [(months[i], months[min(i + 9, len(months) - 1)]) for i in range(0, len(months), 10)]
+
+
 def collect_ecos(log, key, today):
     sample = not key
-    key = key or "sample"  # 키가 없으면 ECOS 체험용 키(최대 10줄)로 최근 몇 달만
-    start = (today.replace(day=1) - timedelta(days=(280 if sample else 365 * 5))).strftime("%Y%m")
-    end = today.strftime("%Y%m")
+    key = key or "sample"  # 키가 없으면 ECOS 체험용 키(한 번에 최대 10줄)
     out = {}
     for sid, name, table, cycle, item in ECOS_SERIES:
-        url = f"https://ecos.bok.or.kr/api/StatisticSearch/{key}/json/kr/1/{10 if sample else 100}/{table}/{cycle}/{start}/{end}/{item}"
-        try:
-            data = json.loads(get(url))
-        except Exception as e:  # noqa: BLE001
-            log.append(f"ECOS {name} 실패: {e}")
+        pts, unit, err = {}, "", None
+        for start, end in ecos_windows(cycle, today, sample):
+            url = f"https://ecos.bok.or.kr/api/StatisticSearch/{key}/json/kr/1/{10 if sample else 1000}/{table}/{cycle}/{start}/{end}/{item}"
+            try:
+                data = json.loads(get(url))
+            except Exception as e:  # noqa: BLE001
+                err = str(e)
+                continue
+            rows = (data.get("StatisticSearch") or {}).get("row") or []
+            if not rows and "RESULT" in data:
+                err = json.dumps(data, ensure_ascii=False)[:150]
+            for r in rows:
+                if r.get("DATA_VALUE") not in (None, ""):
+                    pts[r["TIME"]] = float(r["DATA_VALUE"])
+                    unit = r.get("UNIT_NAME", unit)
+        if not pts:
+            log.append(f"ECOS {name} 실패: {err}")
             continue
-        rows = (data.get("StatisticSearch") or {}).get("row")
-        if not rows:
-            log.append(f"ECOS {name} 응답 없음: {json.dumps(data, ensure_ascii=False)[:200]}")
-            continue
-        pts = [[r["TIME"], float(r["DATA_VALUE"])] for r in rows if r.get("DATA_VALUE") not in (None, "")]
-        out[sid] = {"name": name, "unit": rows[0].get("UNIT_NAME", "%"), "points": pts}
-        log.append(f"ECOS {name} {len(pts)}개월 (마지막 {pts[-1][0]} {pts[-1][1]})")
+        pts = sorted(pts.items())
+        out[sid] = {"name": name, "unit": unit, "cycle": cycle, "points": [list(p) for p in pts]}
+        log.append(f"ECOS {name} {len(pts)}개 (처음 {pts[0][0]}, 마지막 {pts[-1][0]} {pts[-1][1]})")
     return out, sample
 
 
