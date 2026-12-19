@@ -310,3 +310,4 @@ nav { margin-bottom: 0; }
 .chart .pt.hi { opacity: 1; }
 .xkv { display: flex; justify-content: space-between; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 .xkv b { font-variant-numeric: tabular-nums; }
+#xHi td:first-child .link { display: inline-block; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
