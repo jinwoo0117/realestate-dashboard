@@ -16,6 +16,8 @@ STORE 폴더는 GitHub의 data 브랜치에 따로 보관한다 (main 브랜치 
 
 import argparse
 import gzip
+import http.client
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import sys
@@ -64,7 +66,8 @@ def fetch_xml(code, ym, page, key):
             with urllib.request.urlopen(f"{API_URL}?{params}", timeout=20) as resp:
                 FAIL_STREAK[0] = 0
                 return resp.read()
-        except (urllib.error.URLError, TimeoutError) as e:
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
+            # 'Remote end closed connection' 같은 끊김도 다시 시도한다
             last_err = e
             time.sleep(2 * (attempt + 1))
     FAIL_STREAK[0] += 1
@@ -194,25 +197,31 @@ def max_table(store, months):
 
 # ---------------------------------------------------------------- 메인
 
-def fetch_all_regions(ym, key, mock, errors):
-    """한 달치 전 지역 수집. 실패한 지역 코드 목록도 돌려준다."""
-    rows, failed = {}, []
-    for code in all_regions():
+def fetch_all_regions(ym, key, mock, errors, workers=4):
+    """한 달치 전 지역 수집 (지역 4곳씩 동시에). 실패한 지역 코드 목록도 돌려준다."""
+    codes = list(all_regions())
+    if mock:
+        codes = codes[:1]  # 테스트에서는 같은 파일을 지역마다 반복하지 않는다
+
+    def one(code):
         try:
-            items = fetch_month(code, ym, key, mock)
+            return code, fetch_month(code, ym, key, mock), None
         except (QuotaExceeded, Unreachable):
             raise
         except Exception as e:  # 한 지역이 실패해도 나머지는 계속
-            errors.append(str(e))
-            failed.append(code)
-            continue
-        for raw in items:
-            r = make_row(raw, code)
-            if r:
-                rows[row_id(r)] = r
-        if mock:
-            break
-        time.sleep(0.05)
+            return code, [], e
+
+    rows, failed = {}, []
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for code, items, err in ex.map(one, codes):
+            if err:
+                errors.append(f"{code} {ym}: {err}")
+                failed.append(code)
+                continue
+            for raw in items:
+                r = make_row(raw, code)
+                if r:
+                    rows[row_id(r)] = r
     return rows, failed
 
 
