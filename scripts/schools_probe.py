@@ -5,12 +5,10 @@ import openpyxl
 raw = urllib.request.urlopen(urllib.request.Request("https://www.schoolinfo.go.kr/download/OpenAPI_Output.xlsx", headers={"User-Agent": "Mozilla/5.0"}), timeout=60).read()
 wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True)
 for ws in wb.worksheets:
+    if not any(k in ws.title for k in ("(10)", "(09)", "(0)")):
+        continue
     print("== 시트", ws.title)
-    cur = None
     for row in ws.iter_rows(values_only=True):
         cells = [str(c).strip() for c in row if c not in (None, "")]
-        if not cells:
-            continue
-        line = " | ".join(cells)
-        if any(k in line for k in ("진로", "진학", "졸업", "apiType", "51", "62", "63", "64")) or (cur and len(cells) <= 6):
-            print(line[:300])
+        if cells and ("중" in " ".join(cells) or "전체" in " ".join(cells) or ws.title.endswith("(0)")):
+            print(" | ".join(cells)[:200])
