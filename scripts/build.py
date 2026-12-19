@@ -286,6 +286,13 @@ def main():
                 if cid in geo:
                     c["geo"] = geo[cid]
         print(f"단지 위치 찾음: {matched}/{len(want)}곳 (OpenStreetMap 이름 기준)")
+        seen_st, st_rows = set(), []
+        for nm, lat, lng, kind, _line in osm.get("stations", []):
+            k = (nm, round(lat, 3), round(lng, 3))
+            if k not in seen_st:
+                seen_st.add(k)
+                st_rows.append([nm, round(lat, 5), round(lng, 5), kind])
+        dump(out / "stations.json", {"source": "© OpenStreetMap 기여자", "rows": st_rows})
     for sgg, obj in per_sgg.items():
         dump(out / "complex" / f"{sgg}.json", obj)
     ranking.sort(key=lambda x: x[11])

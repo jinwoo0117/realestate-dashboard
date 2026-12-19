@@ -1704,7 +1704,7 @@ const isStationArea = (g) => g?.st?.[0] && g.st[0][2] <= 10;
 function mapLinks(c, sgg) {
   const q = encodeURIComponent(`${regionName(sgg)} ${c.dong} ${c.apt}`);
   const k = c.geo?.ll ? `https://map.kakao.com/link/map/${encodeURIComponent(c.apt)},${c.geo.ll[0]},${c.geo.ll[1]}` : `https://map.kakao.com/link/search/${q}`;
-  return `<a class="btn" target="_blank" rel="noopener" href="https://map.naver.com/p/search/${q}">네이버 지도</a><a class="btn" target="_blank" rel="noopener" href="${k}">카카오맵</a>`;
+  return `<a class="btn" href="#/map/${esc(sgg)}">동네 단지 지도</a><a class="btn" target="_blank" rel="noopener" href="https://map.naver.com/p/search/${q}">네이버 지도</a><a class="btn" target="_blank" rel="noopener" href="${k}">카카오맵</a>`;
 }
 function renderGeo(el, c, sgg) {
   const g = c.geo;
@@ -1717,11 +1717,98 @@ function renderGeo(el, c, sgg) {
   }
   const st = g.st || [], sc = g.sc || {};
   el.innerHTML = `<div class="row"><h2 style="margin:0">위치·주변</h2>${isStationArea(g) ? `<span class="badge b-high" style="background:var(--ink);color:var(--surface)">역세권</span>` : ""}<span class="spacer"></span>${mapLinks(c, sgg)}</div>
+    <div id="gMap" class="minimap"></div>
     <div class="grid2" style="margin-top:6px">
       <div><h3 class="note" style="margin:6px 0">가까운 역</h3>${st.length ? st.map(x => row("", x[0], x[1], x[2])).join("") : `<p class="note">2.5km 안에 역이 없어요</p>`}</div>
       <div><h3 class="note" style="margin:6px 0">가까운 학교</h3>${["초", "중", "고"].map(l => sc[l] ? row(l, sc[l][0], sc[l][1], sc[l][2]) : `<div class="xkv"><span>${l}</span><span class="note">3km 안에 없음</span></div>`).join("")}</div>
     </div>
     <p class="note" style="margin-top:8px">${WALK_NOTE} 역세권은 가장 가까운 역까지 도보 10분 이내로 표시했어요. 위치 출처: © OpenStreetMap 기여자 (단지 이름으로 찾은 위치라 가끔 틀릴 수 있어요), 학교 위치: 학교알리미.</p>`;
+  miniMap($("#gMap"), c);
+}
+
+// ------------------------------------------------------------------ 단지 지도 (Leaflet + OpenStreetMap 바탕지도)
+const TILE = { url: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", attr: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> 기여자 &copy; <a href="https://carto.com/attributions" target="_blank">CARTO</a>' };
+const DROP_COLORS = [[-3, "#d1492e", "최고가 근처 (−3% 이내)"], [-10, "#e8a33d", "−3~−10%"], [-20, "#7d9cbf", "−10~−20%"], [-999, "#2f5d8a", "−20% 넘게 내림"]];
+const dropColor = (p) => p == null ? "#9a9a9a" : DROP_COLORS.find(([t]) => p >= t)[1];
+const LV_COLOR = { 초: "#3c8d5a", 중: "#7b5ea7", 고: "#b0476b" };
+const mapState = { sido: "서울", sgg: "", layers: { st: true, 초: true, 중: false, 고: false }, onlyStation: false };
+let STATIONS = null, SCHOOL_PTS = null;
+async function loadMapRefs() {
+  if (!STATIONS) STATIONS = (await load("stations.json").catch(() => ({ rows: [] }))).rows;
+  if (!SCHOOL_PTS) { const d = await load("schools.json").catch(() => null); SCHOOL_PTS = d ? rowsToObjs(d.columns, d.rows).filter(s => s.lat && s.lng) : []; }
+}
+function baseMap(el, center, zoom) {
+  const m = L.map(el, { scrollWheelZoom: true, zoomControl: true }).setView(center, zoom);
+  L.tileLayer(TILE.url, { attribution: TILE.attr, subdomains: "abcd", maxZoom: 19 }).addTo(m);
+  return m;
+}
+const stIcon = (nm) => L.divIcon({ className: "mk-st", html: `<span>${esc(nm.replace(/역$/, ""))}</span>`, iconSize: null });
+const scIcon = (lv) => L.divIcon({ className: "mk-sc", html: `<span style="background:${LV_COLOR[lv]}">${lv}</span>`, iconSize: [18, 18], iconAnchor: [9, 9] });
+function addRefLayers(m, layers, bounds) {
+  const g = L.layerGroup().addTo(m);
+  const inB = (la, ln) => !bounds || bounds.contains([la, ln]);
+  if (layers.st) for (const [nm, la, ln] of STATIONS) if (inB(la, ln)) L.marker([la, ln], { icon: stIcon(nm), zIndexOffset: 500 }).bindTooltip(esc(nm.endsWith("역") ? nm : nm + "역")).addTo(g);
+  for (const lv of ["초", "중", "고"]) if (layers[lv]) for (const s of SCHOOL_PTS) if (s.level === lv && inB(s.lat, s.lng))
+    L.marker([s.lat, s.lng], { icon: scIcon(lv) }).bindTooltip(`${esc(s.name)}${s.students ? ` · 학생 ${Math.round(s.students).toLocaleString()}명` : ""}`).addTo(g);
+  return g;
+}
+async function renderMapPage(app, sggArg) {
+  const st = mapState;
+  if (sggArg) { st.sgg = sggArg; st.sido = sidoOf(sggArg); }
+  const sggs = Object.entries(LATEST.regionNames).filter(([c]) => sidoOf(c) === st.sido && !EX_SKIP.includes(c) && c.length === 5).sort((a, b) => a[1].localeCompare(b[1], "ko"));
+  if (!st.sgg || sidoOf(st.sgg) !== st.sido) st.sgg = sggs[0]?.[0] || "";
+  app.innerHTML = `
+    <section class="panel">
+      <div class="row">
+        <div class="seg" id="mpS">${["서울", "경기", "인천"].map(s => `<button class="${s === st.sido ? "on" : ""}" data-v="${s}">${s}</button>`).join("")}</div>
+        <select id="mpG">${sggs.map(([c, n]) => `<option value="${c}"${c === st.sgg ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>
+        <span class="spacer"></span>
+        <div class="chips2" id="mpL">${[["st", "역"], ["초", "초등"], ["중", "중등"], ["고", "고등"]].map(([k, l]) => `<button class="c2${st.layers[k] ? " on" : ""}" data-v="${k}">${l}</button>`).join("")}
+          <button class="c2${st.onlyStation ? " on" : ""}" data-v="only">역세권 단지만</button></div>
+      </div>
+      <div id="bigMap" class="bigmap"></div>
+      <div class="legend" style="margin-top:10px">${DROP_COLORS.map(([, c, l]) => `<span><i style="background:${c};height:10px;width:10px;border-radius:50%"></i>${l}</span>`).join("")}<span><i style="background:#9a9a9a;height:10px;width:10px;border-radius:50%"></i>거래 적음</span><span class="note">· 점 크기 = 거래 수 · 색 = 대표 면적의 최근 거래가가 보관 기간 최고가보다 얼마나 낮은지</span></div>
+      <p class="note" id="mpNote"></p>
+    </section>`;
+  $("#mpS").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; st.sido = b.dataset.v; st.sgg = ""; renderMapPage(app); };
+  $("#mpG").onchange = (e) => { location.hash = `#/map/${e.target.value}`; };
+  $("#mpL").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; const k = b.dataset.v; if (k === "only") st.onlyStation = !st.onlyStation; else st.layers[k] = !st.layers[k]; renderMapPage(app); };
+  const [C] = await Promise.all([load(`complex/${st.sgg}.json`).catch(() => ({})), loadMapRefs()]);
+  const all = Object.entries(C), withGeo = all.filter(([, c]) => c.geo?.ll);
+  const shown = withGeo.filter(([, c]) => !st.onlyStation || isStationArea(c.geo));
+  if (typeof L === "undefined") { $("#bigMap").innerHTML = `<div class="empty">지도 라이브러리를 불러오지 못했어요</div>`; return; }
+  const pts = withGeo.map(([, c]) => c.geo.ll);
+  const center = pts.length ? [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length] : [37.55, 126.98];
+  const m = baseMap($("#bigMap"), center, 13);
+  if (pts.length > 1) m.fitBounds(L.latLngBounds(pts).pad(0.05));
+  addRefLayers(m, st.layers, L.latLngBounds(pts.length ? pts : [center]).pad(0.3));
+  for (const [cid, c] of shown) {
+    const ar = Object.entries(c.areas || {}).sort((a, b) => b[1].n - a[1].n)[0];
+    if (!ar) continue;
+    const [area, v] = ar, n = Object.values(c.areas).reduce((s, x) => s + x.n, 0);
+    const drop = v.n >= 3 ? (v.last[0] / v.peak[0] - 1) * 100 : null;
+    const s0 = c.geo.st?.[0];
+    L.circleMarker(c.geo.ll, { radius: Math.min(14, 4 + Math.sqrt(n) * 0.6), color: "#fff", weight: 1.5, fillColor: dropColor(drop), fillOpacity: 0.9 })
+      .bindTooltip(esc(c.apt))
+      .bindPopup(`<b>${esc(c.apt)}</b>${isStationArea(c.geo) ? ` <span class="badge" style="background:#222;color:#fff">역세권</span>` : ""}<div class="note">${esc(c.dong)}${c.built ? ` · ${c.built}년` : ""} · 거래 ${n}건</div>
+        <div style="margin-top:6px">${area}㎡ (${pyeong(+area)}평) 최근 <b>${won(v.last[0])}</b> <span class="note">${v.last[1]}</span></div>
+        <div>보관 기간 최고 ${won(v.peak[0])} ${drop != null ? `(${drop >= 0 ? "+" : ""}${drop.toFixed(1)}%)` : ""}</div>
+        ${s0 ? `<div>${esc(s0[0])} 도보 약 ${s0[2]}분</div>` : ""}${["초", "중", "고"].filter(l => c.geo.sc?.[l]).map(l => `<div class="note">${l} ${esc(c.geo.sc[l][0])} 약 ${c.geo.sc[l][2]}분</div>`).join("")}
+        <div style="margin-top:6px"><a href="#/c/${esc(st.sgg)}/${esc(cid)}">단지 상세 보기 →</a></div>`)
+      .addTo(m);
+  }
+  $("#mpNote").textContent = `${regionName(st.sgg)} 거래 단지 ${all.length.toLocaleString()}곳 중 ${withGeo.length.toLocaleString()}곳을 지도에 표시했어요${st.onlyStation ? ` (역세권 ${shown.length}곳)` : ""}. 위치는 OpenStreetMap에 등록된 단지 이름으로 찾아서, 이름이 없는 단지는 빠져 있어요. 도보 시간은 직선거리 × 1.3 ÷ 시속 4km 어림값이에요. 학교 위치: 학교알리미.`;
+}
+function miniMap(el, c) {
+  if (typeof L === "undefined" || !c.geo?.ll) return;
+  loadMapRefs().then(() => {
+    const m = baseMap(el, c.geo.ll, 15);
+    const b = [c.geo.ll];
+    for (const s of c.geo.st || []) if (s[4]) { L.marker([s[4], s[5]], { icon: stIcon(s[0]) }).bindTooltip(`${esc(s[0])} 도보 약 ${s[2]}분`).addTo(m); b.push([s[4], s[5]]); }
+    for (const [lv, s] of Object.entries(c.geo.sc || {})) if (s[3]) { L.marker([s[3], s[4]], { icon: scIcon(lv) }).bindTooltip(`${esc(s[0])} 도보 약 ${s[2]}분`).addTo(m); b.push([s[3], s[4]]); }
+    L.circleMarker(c.geo.ll, { radius: 9, color: "#fff", weight: 2, fillColor: "#1f1f1f", fillOpacity: 1 }).bindTooltip(esc(c.apt), { permanent: true, direction: "top", offset: [0, -8] }).addTo(m);
+    if (b.length > 1) m.fitBounds(L.latLngBounds(b).pad(0.15), { maxZoom: 16 });
+  });
 }
 
 // ------------------------------------------------------------------ 위쪽 시장 요약 띠
@@ -1789,6 +1876,7 @@ async function route() {
     else if (page === "top") await renderTop(app);
     else if (page === "trades") renderTrades(app, a);
     else if (page === "explore") await renderExplore(app, a);
+    else if (page === "map") await renderMapPage(app, a);
     else if (page === "schools") await renderSchools(app, a);
     else if (page === "guide") renderGuide(app);
     else if (page === "ranking") await renderRanking(app);

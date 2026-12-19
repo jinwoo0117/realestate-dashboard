@@ -89,6 +89,10 @@ def build(osm, schools, complexes):
             hits = [k for k in names if len(k) >= 3 and (key in k or k in key) and digits(k) == digits(key)]
             if len(hits) <= 3:
                 cands = [p for k in hits for p in names[k]]
+        if not cands and 2 <= len(key) <= 3:  # '은마' ↔ '한보은마'처럼 짧은 이름은 끝이 같고 하나뿐일 때만
+            hits = [k for k in names if k.endswith(key) and digits(k) == digits(key)]
+            if len(hits) == 1:
+                cands = list(names[hits[0]])
         if not cands and len(key) >= 4:  # 글자 두 개씩 겹치는 정도로 비슷한 이름 (단지 번호는 같아야)
             kb, dk, best = bg(key), digits(key), (0, None)
             for k in names:
@@ -116,12 +120,12 @@ def build(osm, schools, complexes):
             if nm in seen or d > 2500:
                 continue
             seen.add(nm)
-            near_st.append([nm, round(d), walk_min(d), s[3]])
+            near_st.append([nm, round(d), walk_min(d), s[3], round(s[0], 5), round(s[1], 5)])
             if len(near_st) == 3:
                 break
         near_sc = {}
         for d, s in sorted(((dist(here, s), s) for s in sgrid.near(lat, lng, 1)), key=lambda x: x[0]):
             if s[2] not in near_sc and d <= 3000:
-                near_sc[s[2]] = [s[3], round(d), walk_min(d)]
+                near_sc[s[2]] = [s[3], round(d), walk_min(d), round(s[0], 5), round(s[1], 5)]
         out[cid] = {"ll": [round(lat, 5), round(lng, 5)], "st": near_st, "sc": near_sc}
     return out, matched
