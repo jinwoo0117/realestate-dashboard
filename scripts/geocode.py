@@ -4,7 +4,7 @@ OpenStreetMap 이름 맞추기로 못 찾은 단지를 '시군구 + 동 + 지번
 키: GitHub Secret KAKAO_REST_KEY (카카오 디벨로퍼스 REST API 키). 키가 없으면 조용히 건너뛰어요.
 한 번 찾은 단지는 저장해 두고 다시 묻지 않아요. 한 번 실행에 최대 --limit 곳.
 """
-import argparse, json, os, socket, sys, time, urllib.error, urllib.parse, urllib.request
+import argparse, json, os, socket, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(__file__))
 from regions import all_regions
@@ -19,10 +19,18 @@ BOX = (36.8, 38.4, 125.9, 127.95)  # 수도권 대략 범위 (이 밖이면 잘�
 
 
 def kakao(kind, query):
+    """카카오 로컬 검색. 파이썬 urllib으로는 카카오 쪽에서 응답이 안 와서(시간 초과) curl로 불러요.
+    키는 명령줄에 안 보이게 표준입력(--config -)으로 넘겨요."""
     url = f"https://dapi.kakao.com/v2/local/search/{kind}.json?" + urllib.parse.urlencode({"query": query, "size": 3})
-    req = urllib.request.Request(url, headers={"Authorization": f"KakaoAK {KEY}", "User-Agent": "Mozilla/5.0 (zipbom geocode)"})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return json.loads(r.read().decode("utf-8")).get("documents", [])
+    cfg = f'header = "Authorization: KakaoAK {KEY}"\n'
+    r = subprocess.run(["curl", "-4", "-sS", "-m", "20", "--config", "-", "-w", "\n%{http_code}", url],
+                       input=cfg, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise OSError(f"curl {r.returncode}: {r.stderr.strip()[:120]}")
+    body, _, code = r.stdout.rpartition("\n")
+    if code != "200":
+        raise urllib.error.HTTPError(url, int(code or 0), body[:200], None, None)
+    return json.loads(body).get("documents", [])
 
 
 def ok(lat, lng):
@@ -45,7 +53,7 @@ def main():
         kakao("address", "서울특별시 중구 세종대로 110")
         print("카카오 연결 확인 OK")
     except urllib.error.HTTPError as e:
-        print(f"카카오가 거절했어요 (HTTP {e.code}): {e.read()[:200].decode('utf-8', 'ignore')}")
+        print(f"카카오가 거절했어요 (HTTP {e.code}): {e.msg}")
         print("401이면 키가 틀림, 403이면 카카오맵 사용 설정(ON)이 꺼져 있을 가능성이 커요")
         sys.exit(1)
     names = all_regions()
