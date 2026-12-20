@@ -20,7 +20,7 @@ BOX = (36.8, 38.4, 125.9, 127.95)  # 수도권 대략 범위 (이 밖이면 잘�
 
 def kakao(kind, query):
     url = f"https://dapi.kakao.com/v2/local/search/{kind}.json?" + urllib.parse.urlencode({"query": query, "size": 3})
-    req = urllib.request.Request(url, headers={"Authorization": f"KakaoAK {KEY}"})
+    req = urllib.request.Request(url, headers={"Authorization": f"KakaoAK {KEY}", "User-Agent": "Mozilla/5.0 (zipbom geocode)"})
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.loads(r.read().decode("utf-8")).get("documents", [])
 
