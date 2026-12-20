@@ -540,3 +540,7 @@ h2 { font-size: 17px; }
 .reg-cmp td { white-space: normal; font-size: 13.5px; }
 .reg-cmp td.cur { background: var(--chip); font-weight: 600; }
 .reg-rules { margin: 0; padding-left: 18px; line-height: 1.7; font-size: 14px; }
+.perk { border-left: 3px solid var(--accent); padding: 4px 0 4px 12px; margin: 10px 0; }
+.perk-t { font-size: 15px; }
+.perk ul { margin: 6px 0 0; padding-left: 16px; font-size: 13.5px; line-height: 1.65; }
+.perk li b { margin-right: 4px; }
