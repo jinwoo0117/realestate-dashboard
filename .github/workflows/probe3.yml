@@ -1,0 +1,14 @@
+name: probe3
+on: workflow_dispatch
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          for h in dapi.kakao.com api.vworld.kr apis.data.go.kr kakao.com; do
+            echo "== $h"; getent ahosts $h | head -3
+            curl -4 -s -o /dev/null -m 20 -w "v4 code=%{http_code} connect=%{time_connect} total=%{time_total}\n" https://$h/ || echo "v4 fail $?"
+          done
+          curl -4 -s -m 20 -H "Authorization: KakaoAK $K" "https://dapi.kakao.com/v2/local/search/address.json?query=%EC%84%B8%EC%A2%85%EB%8C%80%EB%A1%9C%20110" -o /tmp/o -w "kakao code=%{http_code}\n"; head -c 150 /tmp/o | sed 's/[0-9]\{6,\}/N/g'; echo
+        env:
+          K: ${{ secrets.KAKAO_REST_KEY }}
