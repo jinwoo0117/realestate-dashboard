@@ -280,12 +280,14 @@ def main():
         osm = json.loads((store / "osm.json").read_text(encoding="utf-8"))
         sch = json.loads((store / "schools.json").read_text(encoding="utf-8"))["schools"]
         want = {cid: (sgg, c["apt"]) for sgg, obj in per_sgg.items() for cid, c in obj.items()}
-        geo, matched = nearby.build(osm, sch, want)
+        gpath = store / "geocode.json"  # 카카오 주소 검색으로 찾은 위치 (있으면 이름 맞추기보다 먼저)
+        known = {k: v for k, v in json.loads(gpath.read_text(encoding="utf-8")).items() if v} if gpath.exists() else {}
+        geo, matched = nearby.build(osm, sch, want, known)
         for sgg, obj in per_sgg.items():
             for cid, c in obj.items():
                 if cid in geo:
                     c["geo"] = geo[cid]
-        print(f"단지 위치 찾음: {matched}/{len(want)}곳 (OpenStreetMap 이름 기준)")
+        print(f"단지 위치 찾음: {matched}/{len(want)}곳 (주소 검색 {sum(1 for k in want if k in known)}곳 + OpenStreetMap 이름)")
         seen_st, st_rows = set(), []
         for nm, lat, lng, kind, _line in osm.get("stations", []):
             k = (nm, round(lat, 3), round(lng, 3))

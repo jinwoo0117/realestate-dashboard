@@ -41,12 +41,14 @@ jobs:
             || mkdir -p store
 
       - name: 실거래가 수집 (최근 3개월 + 빠진 과거 달 채우기)
+        id: trades
         if: ${{ github.event.inputs.deploy_only != 'true' && github.event.schedule != '0 9 * * *' }}
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
         run: python scripts/collect.py --store store
 
       - name: 청약 공고 수집 (청약홈)
+        id: apply
         if: ${{ github.event.inputs.deploy_only != 'true' }}
         continue-on-error: true
         env:
@@ -54,6 +56,7 @@ jobs:
         run: python scripts/apply.py --store store
 
       - name: 전월세 실거래 수집 (전세가율용, 빠진 달은 한 번에 12개월씩)
+        id: rent
         if: ${{ github.event.inputs.deploy_only != 'true' }}
         continue-on-error: true
         timeout-minutes: 90
@@ -63,12 +66,14 @@ jobs:
 
       # 뉴스·정책은 가벼워서 화면만 다시 배포할 때도 새로 받아요.
       - name: 뉴스·정책·금리 수집
+        id: news
         continue-on-error: true
         env:
           ECOS_KEY: ${{ secrets.ECOS_KEY }}
         run: python scripts/news.py --store store
 
       - name: 긴 집값 역사 (ECOS KB 지수·기준금리, 정권별 집값용)
+        id: history
         continue-on-error: true
         timeout-minutes: 15
         env:
@@ -76,6 +81,7 @@ jobs:
         run: python scripts/history.py --store store
 
       - name: 학교 정보 (학교알리미, 20일에 한 번)
+        id: schools
         continue-on-error: true
         timeout-minutes: 40
         env:
@@ -83,6 +89,7 @@ jobs:
         run: python scripts/schools.py --store store
 
       - name: 지역 수급 통계 (KOSIS 미분양·외지인 매입·준공)
+        id: supply
         continue-on-error: true
         timeout-minutes: 30
         env:
@@ -90,24 +97,41 @@ jobs:
         run: python scripts/supply.py --store store
 
       - name: 단지·역 위치 (OpenStreetMap, 30일에 한 번)
+        id: geo
         continue-on-error: true
         timeout-minutes: 30
         run: python scripts/geo.py --store store
 
       - name: 화면용 집계 만들기
+        id: build
         run: |
           mkdir -p site
           cp -r docs/. site/
           rm -rf site/data
           python scripts/build.py --store store --out site/data
 
+      - name: 단지 위치 주소로 찾기 (카카오, 키 있을 때만)
+        id: geocode
+        continue-on-error: true
+        env:
+          KAKAO_REST_KEY: ${{ secrets.KAKAO_REST_KEY }}
+        run: |
+          python scripts/geocode.py --store store --site site/data
+          if [ -f store/.geocode_new ]; then
+            rm -f store/.geocode_new
+            rm -rf site && mkdir -p site && cp -r docs/. site/ && rm -rf site/data
+            python scripts/build.py --store store --out site/data
+          fi
+
       - name: 관심 단지·지역 알림 (GitHub 이슈 댓글)
+        id: alerts
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python scripts/alerts.py --site site/data --store store
 
       - name: 보관 자료 저장
+        id: save
         if: ${{ always() }}
         run: |
           cd store
@@ -126,3 +150,12 @@ jobs:
           path: site
       - id: deploy
         uses: actions/deploy-pages@v4
+
+      # 실패하거나 자료가 오래되면 GitHub 이슈로 알려요 (주인 @멘션 → 메일·앱 알림)
+      - name: 고장 알림
+        if: ${{ always() }}
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OUTCOMES: '{"trades":"${{ steps.trades.outcome }}","apply":"${{ steps.apply.outcome }}","rent":"${{ steps.rent.outcome }}","news":"${{ steps.news.outcome }}","history":"${{ steps.history.outcome }}","schools":"${{ steps.schools.outcome }}","supply":"${{ steps.supply.outcome }}","geo":"${{ steps.geo.outcome }}","geocode":"${{ steps.geocode.outcome }}","build":"${{ steps.build.outcome }}","alerts":"${{ steps.alerts.outcome }}","save":"${{ steps.save.outcome }}","deploy":"${{ steps.deploy.outcome }}"}'
+        run: python scripts/health.py --site site/data

@@ -52,8 +52,9 @@ class Grid:
                 yield from self.g.get((cy + dy, cx + dx), [])
 
 
-def build(osm, schools, complexes):
-    """complexes: {cid: (sgg, apt)} → {cid: geo dict}"""
+def build(osm, schools, complexes, known=None):
+    """complexes: {cid: (sgg, apt)} → {cid: geo dict}. known: {cid: [lat, lng, ...]} 주소로 찾은 위치(우선 사용)"""
+    known = known or {}
     sch = [(s["lat"], s["lng"], s["level"], s["name"], s["sgg"]) for s in schools if s.get("lat") and s.get("lng")]
     sgrid = Grid(sch, 0.02)
 
@@ -81,10 +82,15 @@ def build(osm, schools, complexes):
     out, matched = {}, 0
     for cid, (sgg, apt) in complexes.items():
         key = norm(apt)
-        if len(key) < 2:
+        kn = known.get(cid)
+        if kn:
+            lat, lng = kn[0], kn[1]
+        elif len(key) < 2:
             continue
-        names = by_fam.get(fam(sgg), {})
-        cands = list(names.get(key, []))
+        else:
+            lat = None
+        names = by_fam.get(fam(sgg), {}) if lat is None else {}
+        cands = list(names.get(key, [])) if lat is None else []
         if not cands and len(key) >= 3:
             hits = [k for k in names if len(k) >= 3 and (key in k or k in key) and digits(k) == digits(key)]
             if len(hits) <= 3:
@@ -104,13 +110,14 @@ def build(osm, schools, complexes):
                     best = (sc, k)
             if best[0] >= 0.72:
                 cands = list(names[best[1]])
-        if not cands:
-            continue
-        areas = [p for p in cands if p[2]] or cands
-        lat = sum(p[0] for p in areas) / len(areas)
-        lng = sum(p[1] for p in areas) / len(areas)
-        if max(dist((lat, lng), p) for p in areas) > 1200:  # 같은 이름이 멀리 떨어져 여러 곳 → 어느 건지 모름
-            continue
+        if lat is None:
+            if not cands:
+                continue
+            areas = [p for p in cands if p[2]] or cands
+            lat = sum(p[0] for p in areas) / len(areas)
+            lng = sum(p[1] for p in areas) / len(areas)
+            if max(dist((lat, lng), p) for p in areas) > 1200:  # 같은 이름이 멀리 떨어져 여러 곳 → 어느 건지 모름
+                continue
         matched += 1
         here = (lat, lng)
         st = sorted(((dist(here, s), s) for s in stgrid.near(lat, lng, 1)), key=lambda x: x[0])

@@ -1266,12 +1266,31 @@ const Money = {
   save(v) { localStorage.setItem("money-v1", JSON.stringify(v)); },
 };
 
+
+// 보유세(재산세·종부세) 어림 계산. 공시가격 = 시세 × 비율(아파트 평균 약 69%). 2026년 세법 기준, 세액공제(고령·장기보유)는 빼고 계산.
+function holdTax(price, homes, ratio = 69) {
+  const pub = price * ratio / 100; // 만원
+  const one = homes <= 1;
+  const fmv = one ? (pub <= 30000 ? 43 : pub <= 60000 ? 44 : 45) : 60;
+  const base = pub * fmv / 100;
+  const prog = (x, br) => { let t = 0, prev = 0; for (const [cap, r] of br) { if (x <= prev) break; t += (Math.min(x, cap) - prev) * r; prev = cap; } return t; };
+  const special = one && pub <= 90000; // 1주택 공시 9억 이하 특례세율
+  const prop = prog(base, special ? [[6000, .0005], [15000, .001], [30000, .002], [Infinity, .0035]] : [[6000, .001], [15000, .0015], [30000, .0025], [Infinity, .004]]);
+  const city = base * 0.0014, edu = prop * 0.2;
+  const ded = one ? 120000 : 90000;
+  const cBase = Math.max(0, (pub - ded) * 0.6);
+  let comp = prog(cBase, [[30000, .005], [60000, .007], [120000, .01], [250000, .013], [500000, .015], [940000, .02], [Infinity, .027]]);
+  if (comp > 0) comp = Math.max(0, comp - Math.min(prop, cBase * (special ? .0035 : .004) * fmv / 60)); // 재산세와 겹치는 부분 빼기 (어림)
+  const rural = comp * 0.2;
+  return { pub, fmv, base, prop, city, edu, comp, rural, ded, total: prop + city + edu + comp + rural };
+}
+
 async function renderMoney(app, sggArg, priceArg) {
   const N = await load("news.json").catch(() => null);
   const mort = N?.indicators?.mortgage?.points?.at(-1);
   const saved = Money.get();
   const st = Object.assign({ price: 90000, sgg: "", hold: "none", income: 8000, debt: 0, cash: 30000, rate: mort ? mort[1] : 4.5,
-    years: 30, stress: 3.0, dsr: 40, big: false, etc: 300 }, saved);
+    years: 30, stress: 3.0, dsr: 40, big: false, etc: 300, pubRatio: 69 }, saved);
   if (sggArg) st.sgg = sggArg;
   if (priceArg) st.price = +priceArg;
   const regionOpts = ["서울", "경기", "인천"].map(s => `<optgroup label="${s}">` + Object.entries(LATEST.regionNames)
@@ -1304,6 +1323,7 @@ async function renderMoney(app, sggArg, priceArg) {
       </section>
       <div>
         <section class="panel" id="mResult"></section>
+        <section class="panel" id="mHoldTax"></section>
         <section class="panel" id="mTable"></section>
       </div>
     </div>
@@ -1342,6 +1362,22 @@ async function renderMoney(app, sggArg, priceArg) {
         <tr class="sum"><td>합계</td><td class="num">${won(Math.round(R.cost))}</td></tr>
       </tbody></table>
       <div class="callout">지금 현금으로 이 지역에서 살 수 있는 집값은 최대 <b>${won(maxPrice(st))}</b> 정도예요.</div>`;
+    const homes = st.hold === "multi" ? 2 : 1, H = holdTax(st.price, homes, st.pubRatio || 69);
+    $("#mHoldTax").innerHTML = `<h2>세금 한눈에 <span class="note">이 집을 사고 갖고 있으면</span></h2>
+      <div class="big-row">
+        <div><div class="label">살 때 한 번</div><div class="score-big">${won(Math.round(R.tax.tax + R.tax.edu + R.tax.rural - (R.tax.relief || 0) + R.fee))}</div><div class="note">취득세·지방교육세 + 중개보수</div></div>
+        <div><div class="label">매년 (보유세)</div><div class="score-big">${won(Math.round(H.total))}</div><div class="note">재산세 + 종부세, 한 달 약 ${won(Math.round(H.total / 12))}</div></div>
+      </div>
+      <table class="mini" style="margin-top:12px"><tbody>
+        <tr><td>공시가격 (시세의 <input type="number" id="mPubRatio" value="${st.pubRatio || 69}" min="30" max="100" step="1" class="tiny-inp">%)</td><td class="num">${won(Math.round(H.pub))}</td></tr>
+        <tr><td>재산세 (과세표준 = 공시가격 × ${H.fmv}%${homes === 1 && H.pub <= 90000 ? ", 1주택 특례세율" : ""})</td><td class="num">${won(Math.round(H.prop))}</td></tr>
+        <tr><td>도시지역분 · 지방교육세</td><td class="num">${won(Math.round(H.city + H.edu))}</td></tr>
+        <tr><td>종합부동산세 (공시가격 ${won(H.ded)} 넘는 부분${homes === 1 ? ", 1주택" : ", 2주택"})</td><td class="num">${H.comp > 0 ? won(Math.round(H.comp)) : "없음"}</td></tr>
+        ${H.comp > 0 ? `<tr><td>농어촌특별세 (종부세의 20%)</td><td class="num">${won(Math.round(H.rural))}</td></tr>` : ""}
+        <tr class="sum"><td>1년 보유세 합계</td><td class="num">${won(Math.round(H.total))}</td></tr>
+      </tbody></table>
+      <p class="note">공시가격은 실제 발표값이 아니라 시세 × 비율로 어림했어요(아파트 평균 약 69%). 정확한 공시가격은 <a href="https://www.realtyprice.kr" target="_blank" rel="noopener">부동산공시가격알리미</a>에서 볼 수 있어요. 재산세는 7월·9월에 반씩, 종부세는 12월에 내요. 60세 이상·5년 이상 보유하면 종부세가 최대 80%까지 줄어드는데 여기선 빼고 계산했어요. <a href="#/terms">용어 사전</a>에서 세금 용어를 쉽게 볼 수 있어요.</p>`;
+    $("#mPubRatio").onchange = (e) => { st.pubRatio = Math.min(100, Math.max(30, +e.target.value || 69)); Money.save(st); draw(); };
     const prices = [50000, 70000, 90000, 120000, 150000, 200000];
     $("#mTable").innerHTML = `<h2>집값별로 보면</h2><div class="tbl-wrap"><table><thead><tr><th>집값</th><th class="num">대출</th><th class="num">필요한 현금</th><th class="num">월 상환</th><th></th></tr></thead><tbody>${prices.map(pr => {
       const r = moneyCalc({ ...st, price: pr });
@@ -2874,6 +2910,10 @@ load("latest.json").then(d => {
   TRADES = rowsToObjs(d.columns, d.trades);
   const hist = d.missingMonths?.length ? ` · 과거 자료 ${d.historyMonths}개월 보관 (채우는 중)` : ` · 과거 자료 ${d.historyMonths}개월 보관`;
   $("#meta").textContent = `${d.generatedAt} 집계 · 최근 3개월 거래 ${d.summary.total.toLocaleString()}건${hist}`;
+  { // 자료가 오래되면 위쪽에 알려줘요 (자동 수집이 멈췄을 수 있음)
+    const hrs = (Date.now() - new Date(d.generatedAt.replace(" ", "T") + "+09:00")) / 36e5;
+    if (hrs > 36 && !$("#staleBar")) $("#meta").insertAdjacentHTML("afterend", `<div id="staleBar" class="stale-bar">⚠️ 자료가 ${Math.floor(hrs / 24)}일 ${Math.floor(hrs % 24)}시간째 새로 안 바뀌었어요. 자동 수집이 멈췄을 수 있어요(GitHub 이슈 '집봄 자동 수집 점검'에 알림이 가요).</div>`);
+  }
   $("#src").textContent = d.source;
   window.addEventListener("hashchange", route);
   setupSearch();
