@@ -37,9 +37,9 @@
   <p>
     <b>투자 판단의 근거가 아닌 참고 자료예요.</b> 신고가·하락률·해제 등의 정의는 <a href="#/guide">기준 안내</a>에 있어요.<br>
     거래가는 실제 계약 금액이고, 중위가·평당가는 그 달 거래를 모아 계산한 통계값이에요.
-    신고가와 최고점은 이 대시보드가 보관한 기간(최근 60개월) 안에서 같은 단지·같은 전용면적끼리 비교해요.
+    신고가와 최고점은 이 대시보드가 가진 거래(2022년 1월 이후) 안에서 같은 단지·같은 전용면적끼리 비교해요.
     실거래 신고는 계약 후 최대 30일까지 늦게 올라와서 최근 한두 달의 거래량은 나중에 늘어나요.
-    관심 목록은 이 브라우저에만 저장돼요.<br>
+    관심 목록은 이 브라우저에만 저장돼요(알림을 켜면 공개 GitHub 이슈에도 남아요).<br>
     금리·환율·물가: 한국은행 ECOS(통계값). 뉴스: 정책브리핑(korea.kr) 보도자료와 Google 뉴스 검색 결과의 제목·링크.<br>
     학교: 학교알리미 정보공시(한국교육학술정보원).<br>
     청약 정보: 한국부동산원 청약홈(공공데이터포털). 신청 전에는 반드시 청약홈 공고문을 확인하세요.<br>
@@ -49,6 +49,7 @@
 </footer>
 <div class="tip" id="tip"></div>
 <script src="vendor/leaflet/leaflet.js"></script>
+<script src="calc.js"></script>
 <script src="app.js"></script>
 <script>if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));</script>
 </body>

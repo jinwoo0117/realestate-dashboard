@@ -3,7 +3,7 @@ name: 실거래가 수집
 on:
   schedule:
     - cron: "30 21 * * *"   # 매일 오전 6시 30분(KST). 8시 브리핑 전에 끝나요.
-    - cron: "0 9 * * *"     # 매일 오후 6시(KST): 뉴스·청약만 새로 받아요(실거래 수집은 아침에만).
+    - cron: "0 9 * * *"     # 매일 오후 6시(KST): 뉴스·청약을 새로 받고, 아침에 실거래를 못 받았으면 다시 시도해요.
   workflow_dispatch:         # Actions 탭에서 손으로도 실행 가능
     inputs:
       deploy_only:
@@ -35,17 +35,38 @@ jobs:
           python-version: "3.12"
 
       # 원자료는 data 브랜치에 따로 보관해요 (main 기록이 커지지 않게, 늘 커밋 1개만 유지)
+      # 내려받지 못했는데 계속하면 빈 자료가 보관 자료를 덮어쓰므로, 세 번 실패하면 여기서 멈춰요.
+      # data 브랜치가 정말 없을 때(맨 처음 실행)만 빈 폴더로 시작해요.
       - name: 보관 자료 가져오기
+        id: store
+        env:
+          DATA_URL: "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
         run: |
-          git clone --depth 1 --branch data "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" store \
-            || mkdir -p store
+          for i in 1 2 3; do
+            code=0
+            git ls-remote --exit-code --heads "$DATA_URL" data > /dev/null || code=$?
+            if [ "$code" = 2 ]; then
+              echo "data 브랜치가 아직 없어서 빈 폴더로 시작해요"
+              mkdir -p store
+              break
+            fi
+            rm -rf store
+            if [ "$code" = 0 ] && git clone -q --depth 1 --branch data "$DATA_URL" store; then break; fi
+            if [ "$i" = 3 ]; then
+              echo "::error::보관 자료를 내려받지 못해서 멈춰요. 기존 자료와 사이트는 그대로예요."
+              exit 1
+            fi
+            sleep $((i * 20))
+          done
+          python scripts/guard.py before --store store --state "$RUNNER_TEMP/store-before.json"
 
-      - name: 실거래가 수집 (최근 3개월 + 빠진 과거 달 채우기)
+      - name: 실거래가 수집 (최근 3개월 + 빠진 달 채우기 + 오래된 달 다시 확인)
         id: trades
-        if: ${{ github.event.inputs.deploy_only != 'true' && github.event.schedule != '0 9 * * *' }}
+        if: ${{ github.event.inputs.deploy_only != 'true' }}
+        continue-on-error: true   # 실거래를 못 받아도 뉴스·청약은 새로 올리고, 맨 끝 '고장 알림'이 알려요
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
-        run: python scripts/collect.py --store store
+        run: python scripts/collect.py --store store ${{ github.event.schedule == '0 9 * * *' && '--if-needed' || '' }}
 
       - name: 청약 공고 수집 (청약홈)
         id: apply
@@ -132,8 +153,9 @@ jobs:
 
       - name: 보관 자료 저장
         id: save
-        if: ${{ always() }}
+        if: ${{ always() && steps.store.outcome == 'success' }}
         run: |
+          python scripts/guard.py after --store store --state "$RUNNER_TEMP/store-before.json"
           cd store
           [ -d archive ] || exit 0
           rm -rf .git
@@ -157,5 +179,5 @@ jobs:
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          OUTCOMES: '{"trades":"${{ steps.trades.outcome }}","apply":"${{ steps.apply.outcome }}","rent":"${{ steps.rent.outcome }}","news":"${{ steps.news.outcome }}","history":"${{ steps.history.outcome }}","schools":"${{ steps.schools.outcome }}","supply":"${{ steps.supply.outcome }}","geo":"${{ steps.geo.outcome }}","geocode":"${{ steps.geocode.outcome }}","build":"${{ steps.build.outcome }}","alerts":"${{ steps.alerts.outcome }}","save":"${{ steps.save.outcome }}","deploy":"${{ steps.deploy.outcome }}"}'
-        run: python scripts/health.py --site site/data
+          OUTCOMES: '{"store":"${{ steps.store.outcome }}","trades":"${{ steps.trades.outcome }}","apply":"${{ steps.apply.outcome }}","rent":"${{ steps.rent.outcome }}","news":"${{ steps.news.outcome }}","history":"${{ steps.history.outcome }}","schools":"${{ steps.schools.outcome }}","supply":"${{ steps.supply.outcome }}","geo":"${{ steps.geo.outcome }}","geocode":"${{ steps.geocode.outcome }}","build":"${{ steps.build.outcome }}","alerts":"${{ steps.alerts.outcome }}","save":"${{ steps.save.outcome }}","deploy":"${{ steps.deploy.outcome }}"}'
+        run: python scripts/health.py --site site/data --store store

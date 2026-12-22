@@ -20,12 +20,15 @@ const cache = {};
 
 async function load(name) {
   if (!cache[name]) {
-    cache[name] = fetch(`data/${name}`, { cache: "no-store" }).then(r => {
+    cache[name] = fetch(`data/${name}`, { cache: "no-cache" }).then(r => {
       if (!r.ok) throw new Error(`${name}: ${r.status}`);
       return r.json();
     });
   }
   return cache[name];
+}
+function loadScript(src) { // 큰 내용은 그 화면을 열 때만 받아요
+  return cache[src] ||= new Promise((ok, no) => { const el = document.createElement("script"); el.src = src; el.onload = ok; el.onerror = () => { delete cache[src]; no(new Error(src)); }; document.head.appendChild(el); });
 }
 const rowsToObjs = (cols, rows) => rows.map(r => Object.fromEntries(cols.map((c, i) => [c, r[i]])));
 const regionName = (code) => LATEST.regionNames[code] || code;
@@ -34,6 +37,34 @@ const BUCKETS = [["", "면적 전체"], ["0-60", "60㎡ 이하"], ["60-85", "60~
 const inBucket = (area, b) => { if (!b) return true; const [lo, hi] = b.split("-").map(Number); return (lo === 0 ? area <= hi : area > lo && area <= hi); };
 
 let LATEST = null, TRADES = [], CPI = null;
+// latest.json은 단지·면적 정보를 한 번만 적고 거래에는 번호만 있어요. 화면에서 쓰기 좋게 합쳐요. (scripts/build.py와 짝)
+function unpackLatest(d) {
+  const cx = rowsToObjs(d.cxColumns, d.cx), units = rowsToObjs(d.unitColumns, d.units);
+  for (const u of units) { const { cx: i, ...rest } = u; Object.assign(u, cx[i], rest); }
+  return rowsToObjs(d.columns, d.trades).map(t => ({ ...units[t.unit], ...t, type: d.kinds[t.type], cancelDate: t.cancelDate || "", firstSeen: t.firstSeen || "",
+    prevMax: t.prevMax || null, prevTop: t.prevTop || null }));
+}
+const isDirect = (t) => t.type === "직거래";
+const isMarket = (t) => !t.cancel && !isDirect(t) && !t.odd; // 시세 계산에 쓰는 거래 (해제·직거래·동떨어진 거래는 빼요)
+const isNew = (t) => t.firstSeen > LATEST.newSince;          // 마지막 수집에서 처음 본 거래
+const newDay = () => LATEST.tradeDay === LATEST.today ? "오늘" : fmtDate(LATEST.tradeDay); // 실거래를 끝까지 받은 마지막 날
+const sinceTxt = () => `${LATEST.historyFrom.slice(0, 4)}년 ${+LATEST.historyFrom.slice(4)}월 이후`;
+const typeBadges = (t) => (isDirect(t) ? `<span class="badge b-direct" title="시세보다 싼 가족 간 거래가 섞여 있어 시세 계산에서는 빼요">직거래</span>` : "")
+  + (t.odd ? `<span class="badge b-direct" title="앞뒤 1년 같은 면적 거래와 값이 크게 달라 시세 계산에서는 빼요">시세와 차이 큼</span>` : "");
+// 휴대폰에서는 표의 한 줄을 카드 한 장으로 바꿔 보여줘요 (style.css .m-cards). 머리글을 각 칸의 이름표로 붙여요.
+function cardTable(t) {
+  t.classList.add("m-cards");
+  const heads = [...(t.querySelector("tr")?.children || [])].map(h => h.textContent.replace("▾", "").trim());
+  t.querySelectorAll("tr").forEach(tr => {
+    const main = [...tr.children].findIndex(td => td.tagName === "TD" && td.querySelector(".link, a")); // 이름이 적힌 칸을 카드 제목으로
+    [...tr.children].forEach((td, i) => {
+      if (td.tagName !== "TD" || td.classList.contains("empty")) return;
+      if (td.querySelector(":scope > .star") && !heads[i]) td.classList.add("c-star");
+      else if (i === Math.max(0, main)) td.classList.add("c-main");
+      else td.dataset.l = heads[i] || "";
+    });
+  });
+}
 // 물가 반영: 그 달 가격을 최근 달 돈 가치로 바꾼다 (소비자물가지수, 한국은행)
 function real(ym, v) {
   if (!CPI || v == null) return null;
@@ -182,13 +213,15 @@ const homeState = { view: "new", sido: "", region: "", area: "", q: "", shown: 1
 
 async function renderHome(app) {
   const s = LATEST.summary, tracking = LATEST.tracking;
+  const fresh = TRADES.filter(t => isNew(t) && !t.cancel), day = newDay();
+  const late = LATEST.tradeDay === LATEST.today ? "어제 이후 새로 신고된 건" : "오늘은 아직 받지 못했어요";
   if (!tracking && homeState.view === "new") homeState.view = "all";
   app.innerHTML = `
     <section id="watchSummary"></section>
     <div id="newsBrief"></div>
     <section class="cards">
-      ${card("오늘 새로 올라온 거래", tracking ? s.newToday.toLocaleString() : "-", tracking ? "어제 이후 새로 신고된 건" : "첫 수집이라 내일부터 집계돼요", "new")}
-      ${card("오늘 신고가", s.newHighToday.toLocaleString(), "같은 단지·면적 최고가 경신", "high")}
+      ${card(`${day} 새로 올라온 거래`, tracking ? fresh.length.toLocaleString() : "-", tracking ? late : "첫 수집이라 내일부터 집계돼요", "new")}
+      ${card(`${day} 올라온 신고가`, fresh.filter(isHigh).length.toLocaleString(), `같은 단지·면적의 ${sinceTxt()} 최고가를 넘은 거래`, "high")}
       ${card("최근 7일 거래", s.last7days.toLocaleString(), "계약일 기준, 늦게 더 늘어나요", "week")}
       <div class="card link" id="cancelCard" title="해제된 거래 목록 보기">${cardIc("cancel")}<div class="label">최근 7일 해제</div><div class="value">${s.cancelled.toLocaleString()}</div><div class="hint">계약 취소로 신고된 건 · 눌러서 목록 보기</div></div>
     </section>
@@ -202,7 +235,7 @@ async function renderHome(app) {
     <section class="panel">
       <h2>실거래 목록</h2>
       <div class="row"><div class="seg" id="viewTabs">
-        ${[["new", "오늘 새로 올라온 거래"], ["high", "신고가"], ["all", "전체"], ["cancel", "해제"]].map(([v, l]) => `<button class="tab${v === homeState.view ? " on" : ""}" data-v="${v}">${l}</button>`).join("")}
+        ${[["new", `${day} 새로 올라온 거래`], ["high", "신고가"], ["all", "전체"], ["cancel", "해제"]].map(([v, l]) => `<button class="tab${v === homeState.view ? " on" : ""}" data-v="${v}">${l}</button>`).join("")}
       </div></div>
       <div class="row">
         <select id="fSido"><option value="">수도권 전체</option>${["서울", "경기", "인천"].map(s => `<option${s === homeState.sido ? " selected" : ""}>${s}</option>`).join("")}</select>
@@ -252,7 +285,7 @@ function renderBars() {
   const medOf = (a) => { const x = [...a].sort((p, q) => p - q); return x.length ? x[Math.floor(x.length / 2)] : null; };
   const total = Object.values(bySido).reduce((n, a) => n + a.length, 0);
   if (!total) { $("#bars").innerHTML = `<div class="empty">거래가 없어요</div>`; return; }
-  const SC = { "서울": "var(--cat-1)", "경기": "var(--cat-2)", "인천": "var(--cat-3)" };
+  const SC = { "서울": "var(--cat-1)", "경기": "var(--cat-3)", "인천": "var(--cat-4)" };
   const sidos = ["서울", "경기", "인천"].filter(k => bySido[k]);
   const top = Object.entries(bySgg).sort((a, b) => b[1].length - a[1].length).slice(0, 10);
   const maxT = Math.max(1, ...top.map(r => r[1].length));
@@ -275,8 +308,8 @@ function fillRegionSelect() {
 function renderTable() {
   const st = homeState;
   const rows = TRADES.filter(t => {
-    if (st.view === "new" && t.firstSeen !== LATEST.today) return false;
-    if (st.view === "high" && !t.newHigh) return false;
+    if (st.view === "new" && !isNew(t)) return false;
+    if (st.view === "high" && !isHigh(t)) return false;
     if (st.view === "cancel" ? !t.cancel : (t.cancel && st.view !== "all")) return false;
     if (st.sido && sidoOf(t.sgg) !== st.sido) return false;
     if (st.region && t.sgg !== st.region) return false;
@@ -288,14 +321,14 @@ function renderTable() {
   const tbl = $("#tbl");
   if (!rows.length) { tbl.innerHTML = `<li class="empty">조건에 맞는 거래가 없어요</li>`; $("#more").hidden = true; return; }
   tbl.innerHTML = rows.slice(0, st.shown).map(t => {
-    const d = t.prevMax ? (t.price / t.prevMax - 1) * 100 : null;
-    const badges = (t.newHigh ? `<span class="badge b-high">신고가</span>` : "") + (t.firstSeen === LATEST.today ? `<span class="badge b-new">NEW</span>` : "")
-      + (t.cancel ? `<span class="badge b-cancel">해제</span>` : "") + (t.type === "직거래" ? `<span class="badge b-direct">직거래</span>` : "");
+    const d = t.prevTop ? (t.price / t.prevTop - 1) * 100 : null;
+    const badges = (isHigh(t) ? `<span class="badge b-high">신고가</span>` : "") + (isNew(t) ? `<span class="badge b-new">NEW</span>` : "")
+      + (t.cancel ? `<span class="badge b-cancel">해제</span>` : "") + typeBadges(t);
     const ppy = t.price / (t.area / 3.3058);
     return `<li class="trow"><div class="tr-star">${starC({ cid: t.cid, sgg: t.sgg, apt: t.apt, dong: t.dong })}</div>
       <div class="tr-main"><div class="tr-name">${cLink(t.sgg, t.cid, t.apt)}${badges}</div>
         <div class="tr-meta">${esc(regionName(t.sgg))} ${esc(t.dong)} · 전용 ${Math.round(t.area)}㎡(${pyeong(t.area)}평) · ${t.floor ?? "-"}층 · ${t.date.slice(5).replace("-", ".")}${t.cancel ? ` · 해제 ${esc(t.cancelDate || "")}` : ""}</div></div>
-      <div class="tr-price"><b>${won(t.price)}</b><span>평당 ${eokShort(ppy)}${d != null && Math.abs(d) >= 0.05 ? ` · <em class="${d >= 0 ? "up" : "down"}">최고 대비 ${d >= 0 ? "+" : ""}${d.toFixed(1)}%</em>` : ""}</span></div></li>`;
+      <div class="tr-price"><b>${won(t.price)}</b><span>평당 ${eokShort(ppy)}${d != null && Math.abs(d) >= 0.05 ? ` · <em class="${d >= 0 ? "up" : "down"}">직전 최고 대비 ${d >= 0 ? "+" : ""}${d.toFixed(1)}%</em>` : ""}</span></div></li>`;
   }).join("");
   $("#more").hidden = rows.length <= st.shown;
   $("#more").textContent = `더 보기 (${(rows.length - st.shown).toLocaleString()}건 남음)`;
@@ -324,16 +357,15 @@ function regionLine(reg, code) {
   const r = reg.regions[code];
   if (!r) return `<div class="watch-item">${starR(code)}<div class="grow">${esc(regionName(code))}<div class="sub">자료 없음</div></div></div>`;
   const lf = lastFull(r.m);
-  let yoy = "";
-  if (lf && lf.idx >= 12 && r.m[lf.idx - 12][3]) yoy = `1년 전보다 ${pctHtml((lf.cur[3] / r.m[lf.idx - 12][3] - 1) * 100)}`;
+  const yoy = r.yoy != null ? ` · 같은 집끼리 비교하면 1년 전보다 ${pctHtml(r.yoy)}` : "";
   return `<div class="watch-item">${starR(code)}<div class="grow"><span class="link" data-go="#/regions/${esc(code)}">${esc(r.name)}</span>
-    <div class="sub">${lf ? `${ymLabel(lf.cur[0])} 중위 평당가 ${won(lf.cur[3])} · 거래 ${lf.cur[1]}건 ${yoy}` : "거래 없음"}</div></div></div>`;
+    <div class="sub">${lf ? `${ymLabel(lf.cur[0])} 중위 평당가 ${won(lf.cur[3])} · 거래 ${lf.cur[1]}건${yoy}` : "거래 없음"}</div></div></div>`;
 }
 
 function complexLine(c, R) {
   const rows = R.filter(x => x.cid === c.cid).sort((a, b) => b.recentN - a.recentN);
   const top = rows[0];
-  const sub = top ? `${top.area}㎡ 최근 ${won(top.lastPrice)} (${top.lastDate.slice(2)}) · 최고 ${won(top.peak)} 대비 ${pctHtml(top.dropPct)}` : "최근 3개월 거래 없음";
+  const sub = top ? `${top.area}㎡ 최근 ${won(top.lastPrice)} (${top.lastDate.slice(2)}) · ${top.peakDate.slice(0, 4)}년 최고 ${won(top.peak)} 대비 ${pctHtml(top.dropPct)}` : "최근 3개월 거래 없음";
   return `<div class="watch-item">${starC(c)}<div class="grow">${cLink(c.sgg, c.cid, c.apt)} <span class="sub">${esc(regionName(c.sgg))} ${esc(c.dong)}</span><div class="sub">${sub}</div></div></div>`;
 }
 
@@ -366,6 +398,7 @@ async function renderWatch(app) {
       </ol>
       <div class="row"><a class="btn" id="alertBtn" target="_blank" rel="noopener">GitHub에서 알림 설정 만들기</a><span class="note" id="alertNote"></span></div>
       <p class="note">휴대폰 알림을 받으려면 GitHub 앱에 로그인하고 알림을 켜 두세요. 저장소 주인이 만든 이슈만 읽어요.</p>
+      <p class="callout-warn note" style="padding:10px 12px;border-radius:8px"><b>꼭 알아두세요.</b> 이 저장소는 공개라서, 알림 이슈를 만들면 고른 지역과 단지, 알림 댓글을 <b>누구나 볼 수 있어요</b>. 남이 알면 안 되는 단지는 넣지 마세요. 이슈를 닫아도 내용은 남으니, 지우려면 GitHub에서 이슈를 삭제해 주세요. 알림을 만들지 않으면 관심 목록은 이 브라우저에만 있어요.</p>
     </section>`;
   const [reg, idx, rank] = await Promise.all([load("regions.json"), load("complexes.json"), load("ranking.json")]);
   const R = rowsToObjs(rank.columns, rank.rows);
@@ -407,13 +440,14 @@ async function renderRanking(app) {
   app.innerHTML = `
     <section class="panel">
       <h2>최고점 대비 하락률</h2>
-      <p class="note" style="margin-top:-6px">같은 단지·같은 전용면적의 보관 기간(${LATEST.historyMonths}개월) 최고가와 최근 3개월 거래 중위가를 비교해요. 거래가 적은 단지는 한 건에 크게 흔들리니 '최근 거래 수'를 함께 보세요.</p>
+      <p class="note" style="margin-top:-6px">같은 단지·같은 전용면적의 <b>${sinceTxt()}</b> 최고가와 최근 3개월 거래 중위가를 비교해요. 그 전(2021년 등)의 더 높은 값은 들어 있지 않아요. 직거래와 시세에서 크게 벗어난 거래는 뺐어요. 거래가 적은 단지는 한 건에 크게 흔들리니 '최근 거래 수'를 함께 보세요.</p>
       <div class="row">
         <select id="rSido"><option value="">수도권 전체</option>${["서울", "경기", "인천"].map(s => `<option${s === st.sido ? " selected" : ""}>${s}</option>`).join("")}</select>
         <select id="rRegion"></select>
         <select id="rArea">${BUCKETS.map(([v, l]) => `<option value="${v}"${v === st.area ? " selected" : ""}>${l}</option>`).join("")}</select>
         <select id="rMin">${[1, 2, 3, 5].map(v => `<option value="${v}"${v === st.minN ? " selected" : ""}>최근 거래 ${v}건 이상</option>`).join("")}</select>
         <input type="search" id="rQ" placeholder="단지 검색" value="${esc(st.q)}">
+        <select id="rSort">${[["drop", "많이 내린 순"], ["rise", "덜 내린 순"], ["peak", "최고가 높은 순"], ["n", "최근 거래 많은 순"]].map(([v, l]) => `<option value="${v}"${v === st.sort ? " selected" : ""}>${l}</option>`).join("")}</select>
         <label class="note"><input type="checkbox" id="rWatch"${st.onlyWatch ? " checked" : ""}> 관심 지역만</label>
       </div>
       <div class="tbl-wrap"><table id="rTbl"></table></div>
@@ -430,11 +464,12 @@ async function renderRanking(app) {
     const key = { drop: (a, b) => a.dropPct - b.dropPct, rise: (a, b) => b.dropPct - a.dropPct, peak: (a, b) => b.peak - a.peak, n: (a, b) => b.recentN - a.recentN }[st.sort];
     rows.sort(key);
     const th = (k, l) => `<th class="num sort" data-sort="${k}">${l}${st.sort === k ? " ▾" : ""}</th>`;
-    $("#rTbl").innerHTML = rows.length ? `<tr><th></th><th>단지</th><th>지역</th><th class="num">전용(평)</th>${th("peak", "최고가 (시점)")}<th class="num">최근 3개월 중위가</th>${th("drop", "최고점 대비")}${th("n", "최근 거래 수")}<th class="num">마지막 거래</th></tr>` +
+    $("#rTbl").innerHTML = rows.length ? `<tr><th></th><th>단지</th><th>지역</th><th class="num">전용 (전용평)</th>${th("peak", "최고가 (시점)")}<th class="num">최근 3개월 중위가</th>${th("drop", "최고점 대비")}${th("n", "최근 거래 수")}<th class="num">마지막 거래</th></tr>` +
       rows.slice(0, st.shown).map(x => `<tr><td>${starC({ cid: x.cid, sgg: x.sgg, apt: x.apt, dong: x.dong })}</td><td>${cLink(x.sgg, x.cid, x.apt)}</td><td>${esc(regionName(x.sgg))} ${esc(x.dong)}</td>
-        <td class="num">${x.area}㎡ (${pyeong(x.area)})</td><td class="num">${won(x.peak)} <span class="note">${x.peakDate.slice(2, 7)}</span></td><td class="num"><b>${won(x.recentMedian)}</b></td>
+        <td class="num">${x.area}㎡ (${pyeong(x.area)}평)</td><td class="num">${won(x.peak)} <span class="note">${x.peakDate.slice(2, 7)}</span></td><td class="num"><b>${won(x.recentMedian)}</b></td>
         <td class="num">${pctHtml(x.dropPct)}</td><td class="num">${x.recentN}</td><td class="num">${won(x.lastPrice)} <span class="note">${x.lastDate.slice(5)}</span></td></tr>`).join("")
       : `<tr><td class="empty">조건에 맞는 단지가 없어요</td></tr>`;
+    cardTable($("#rTbl")); $("#rSort").value = st.sort;
     $("#rMore").hidden = rows.length <= st.shown;
     $("#rMore").textContent = `더 보기 (${(rows.length - st.shown).toLocaleString()}개 남음)`;
   };
@@ -445,6 +480,7 @@ async function renderRanking(app) {
   $("#rArea").onchange = (e) => { st.area = e.target.value; reset(); };
   $("#rMin").onchange = (e) => { st.minN = +e.target.value; reset(); };
   $("#rQ").oninput = (e) => { st.q = e.target.value.trim(); reset(); };
+  $("#rSort").onchange = (e) => { st.sort = e.target.value; reset(); };
   $("#rWatch").onchange = (e) => { st.onlyWatch = e.target.checked; reset(); };
   $("#rTbl").onclick = (e) => { const t = e.target.closest("[data-sort]"); if (!t) return; st.sort = st.sort === "drop" && t.dataset.sort === "drop" ? "rise" : t.dataset.sort; reset(); };
   $("#rMore").onclick = () => { st.shown += 100; draw(); };
@@ -452,7 +488,7 @@ async function renderRanking(app) {
 
 // ------------------------------------------------------------------ 화면: 지역 시세 (지도 + 비교 추이)
 
-const regState = { zoom: "수도권", metric: "chg", area: "전체", sel: null, picked: null, tMetric: "ppy", range: 60, period: "30" };
+const regState = { zoom: "수도권", metric: "chg", area: "전체", sel: null, picked: null, tMetric: "idx", range: 60, period: "30" };
 const METRICS = { chg: "가격 변화", hi: "신고가 건수", vn: "거래량 변화", jr: "전세가율", yoy: "1년 가격 변화", vol: "1년 거래량 변화", ppy: "중위 평당가", price: "중위 거래가" };
 const WIN_METRICS = ["chg", "hi", "vn", "jr"];
 const DIVERGING = (m) => ["yoy", "vol", "chg", "vn"].includes(m);
@@ -510,13 +546,13 @@ async function renderRegions(app, focus) {
     </section>
     <section class="panel">
       <div class="row"><h2 style="margin:0">지역 비교 추이</h2><span class="spacer"></span>
-        ${seg("tMetric", [["ppy", "중위 평당가"], ["price", "중위 거래가"], ["n", "거래량"]], st.tMetric)}
+        ${seg("tMetric", [["idx", "가격지수"], ["ppy", "중위 평당가"], ["price", "중위 거래가"], ["n", "거래량"]], st.tMetric)}
         ${seg("range", [[12, "1년"], [36, "3년"], [60, "5년"]], st.range)}
         ${CPI ? `<label class="note"><input type="checkbox" id="realChk"${st.real ? " checked" : ""}> 물가 반영</label>` : ""}
       </div>
       <div class="row"><div class="chips" id="chips"></div><select id="addR"><option value="">지역 추가 (최대 3곳)…</option></select></div>
       <div id="trend"></div>
-      <p class="note">가장 최근 달은 신고가 다 들어오지 않아 거래량이 적게 보여요.</p>
+      <p class="note" id="trendNote"></p>
     </section>`;
 
   const opts = ["수도권", "서울", "경기", "인천"].map(k => `<option value="${k}">${k} 전체</option>`).join("") +
@@ -555,18 +591,21 @@ async function renderRegions(app, focus) {
     }
     for (const [s, d] of Object.entries(map.sido)) svg += `<path class="sido" d="${d}"/>`;
     {
-      const zoomed = st.zoom !== "수도권", fs = zoomed ? Math.max(6, vb[2] / 70) : vb[2] / 95;
+      // 글자는 화면에서 11px보다 작아지지 않게 하고, 자리가 없어 겹치는 이름은 빼요 (누르면 볼 수 있어요)
+      const zoomed = st.zoom !== "수도권", wide = $("#map").clientWidth || 600, fs = 11 / Math.min(wide / vb[2], 680 / vb[3]), boxes = []; // 680 = style.css의 지도 최대 높이
       const showVal = DIVERGING(st.metric) || ["hi", "jr"].includes(st.metric);
-      for (const c of codes.filter(inZoom)) {
+      const order = codes.filter(inZoom).sort((a, b) => (b === st.sel) - (a === st.sel));
+      for (const c of order) {
         const [x, y] = map.regions[c].c, v = regionValue(reg, c, st.metric, st.area);
+        const nm = zoomed ? regionName(c).replace(/^\S+시 /, "") : "", val = showVal && v != null ? fmtMetric(st.metric, v) : "";
+        if (!nm && !val) continue;
+        const w = Math.max(nm.length * fs * 0.95, val.length * fs * 0.6) / 2, up = nm && val ? fs * 1.05 : fs * 0.55, dn = nm && val ? fs * 1.2 : fs * 0.55;
+        const box = [x - w, y - up, x + w, y + dn];
+        if (boxes.some(b => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
+        boxes.push(box);
         const sw = `font-size:${fs.toFixed(1)}px;stroke-width:${(fs * 0.22).toFixed(2)}px`;
-        if (zoomed) {
-          const nm = regionName(c).replace(/^\S+시 /, "");
-          svg += `<text class="lbl" x="${x}" y="${showVal ? y - fs * 0.15 : y + fs * 0.35}" style="${sw}">${esc(nm)}</text>`;
-          if (showVal && v != null) svg += `<text class="lbl val" x="${x}" y="${y + fs * 1.05}" style="${sw}">${fmtMetric(st.metric, v)}</text>`;
-        } else if (showVal && v != null && !c.startsWith("11")) {
-          svg += `<text class="lbl val" x="${x}" y="${y + fs * 0.35}" style="${sw}">${fmtMetric(st.metric, v)}</text>`;
-        }
+        if (nm) svg += `<text class="lbl" x="${x}" y="${val ? y - fs * 0.15 : y + fs * 0.35}" style="${sw}">${esc(nm)}</text>`;
+        if (val) svg += `<text class="lbl val" x="${x}" y="${nm ? y + fs * 1.05 : y + fs * 0.35}" style="${sw}">${val}</text>`;
       }
     }
     // 선택한 지역 테두리가 위로 오게
@@ -575,12 +614,12 @@ async function renderRegions(app, focus) {
     const vm = reg.volMonths || [[], []];
     const pd = st.period === "30" ? "최근 30일" : "최근 3개월", pv = st.period === "30" ? "직전 30일" : "직전 3개월";
     $("#mapNote").innerHTML = st.metric === "chg" ? `가격 변화: ${pd}(계약일 기준) 중위가를 ${pv}와 비교해요. 같은 단지·같은 면적이 두 기간에 모두 거래된 경우만 짝지어 비교하고, 비교쌍이 5개 미만이면 비워요. 실제 거래가가 아닌 통계값이에요.`
-      : st.metric === "hi" ? `신고가 건수: ${pd} 거래 중 같은 단지·같은 면적의 이전 최고가(보관 기간 ${LATEST.historyMonths}개월 안)를 넘은 거래 수예요.`
+      : st.metric === "hi" ? `신고가 건수: ${pd} 거래 중 같은 단지·같은 면적의 이전 최고가(${sinceTxt()} 거래 안)를 넘은 거래 수예요.`
       : st.metric === "vn" ? `거래량 변화: ${pd} 거래 수를 ${pv}와 비교해요. 최근 거래는 신고가 늦게 들어와서 처음엔 적게 보이다가 늘어나요.`
       : st.metric === "jr" ? `전세가율: 최근 6개월 같은 단지·같은 면적의 전세 중위 보증금 ÷ 매매 중위가예요. 매매와 전세가 모두 있는 단지가 5곳 이상인 지역만 보여줘요.${LATEST.rentMonths ? "" : " 전세 자료를 모으는 중이라 아직 비어 있어요."}`
       : st.metric === "vol"
-      ? `거래량 변화는 ${vm[0].map(ymLabel).join("·")} 거래 수를 1년 전 ${vm[1].map(ymLabel).join("·")}와 비교해요. 이번 달은 신고가 다 들어오지 않아 뺐어요. 수도권 전체 화면에서는 서울 숫자가 겹쳐서 빼 두었으니 '서울'을 눌러 보세요.`
-      : st.metric === "yoy" ? "가격 1년 변화는 최근 3개월 중위 평당가를 1년 전 같은 3개월과 비교해요. 수도권 전체 화면에서는 서울 숫자를 빼 두었어요."
+      ? `거래량 변화는 ${vm[0].map(ymLabel).join("·")} 거래 수를 1년 전 ${vm[1].map(ymLabel).join("·")}와 비교해요. 이번 달은 신고가 다 들어오지 않아 뺐어요. 글자가 겹치는 곳은 빼 두었으니 지역을 누르거나 '서울'을 눌러 보세요.`
+      : st.metric === "yoy" ? "가격 1년 변화는 같은 단지·같은 면적끼리 비교한 실거래 가격지수의 최근 3개월 평균을 1년 전 같은 3개월과 비교한 통계값이에요. 글자가 겹치는 곳은 빼 두었어요."
       : "최근 3개월 거래 기준이에요. 거래가 3건 미만인 지역은 회색으로 비워 뒀어요.";
     $("#scale").innerHTML = scaleHtml;
   }
@@ -615,7 +654,7 @@ async function renderRegions(app, focus) {
         <div><div class="k">거래량 변화</div><div class="v">${r?.vol != null ? pctHtml(r.vol) : "-"}</div></div>
         <div><div class="k">비교 거래 수</div><div class="v" style="font-size:14px">${r?.volN ? `${r.volN[0].toLocaleString()} ← ${r.volN[1].toLocaleString()}건` : "-"}</div></div>
       </div>
-      <h3>중위 평당가 5년 추이</h3>
+      <h3>${reg.idx?.[code] ? "가격지수 추이 (같은 집끼리 비교)" : "중위 평당가 추이"}</h3>
       <div id="sideChart"></div>
       <div class="note" id="sideIdx"></div>
       <p class="note">물가 반영: 소비자물가지수로 예전 가격을 지금 돈 가치로 바꾼 값이에요. 주황선이 내려가면 물가를 감안하면 실제로 싸진 거예요.</p>
@@ -625,15 +664,18 @@ async function renderRegions(app, focus) {
         <a class="btn" href="#/schools/${esc(code)}">이 지역 학교</a>
       </div>`;
     if (r) {
-      const nominal = r.m.map(x => x[1] >= 3 ? x[3] : null);
+      const im = {}, hasIdx = !!reg.idx?.[code]; // 지수가 있으면 지수를, 거래가 적은 곳은 중위 평당가를
+      for (const [ym, v] of reg.idx?.[code] || []) im[ym] = v;
+      const fmt = hasIdx ? (v) => v.toFixed(1) : won;
+      const nominal = r.m.map(x => hasIdx ? im[x[0]] ?? null : x[1] >= 3 ? x[3] : null);
       const series = [{ name: "실제 가격", color: "var(--series-1)", values: nominal }];
       if (CPI) series.push({ name: "물가 반영", color: "var(--series-2)", values: nominal.map((v, i) => real(reg.months[i], v)) });
       lineChart($("#sideChart"), {
-        xs: reg.months, height: 190, yFmt: eokShort, label: "중위 평당가 추이", series,
-        tipRows: (i) => r.m[i] ? `<div>중위 평당가 ${won(r.m[i][3])}</div>${CPI && nominal[i] ? `<div>지금 돈 가치로 ${won(series[1].values[i])}</div>` : ""}<div class="note">${r.m[i][1]}건</div>` : "",
+        xs: reg.months, height: 190, yFmt: hasIdx ? (v) => v.toFixed(0) : eokShort, label: hasIdx ? "가격지수 추이" : "중위 평당가 추이", series, connectGaps: hasIdx,
+        tipRows: (i) => r.m[i] ? `${nominal[i] != null ? `<div>${hasIdx ? "가격지수" : "중위 평당가"} ${fmt(nominal[i])}</div>` : ""}${CPI && nominal[i] ? `<div>물가 반영 ${fmt(series[1].values[i])}</div>` : ""}${r.m[i][3] ? `<div class="note">중위 평당가 ${won(r.m[i][3])}</div>` : ""}<div class="note">거래 ${r.m[i][1]}건</div>` : "",
       });
       const idx = reg.idx?.[code];
-      if (idx && idx.length > 1) { const a = idx.at(-1), b = idx.at(-2); $("#sideIdx").innerHTML = `실거래 지수 ${ymLabel(a[0])} ${pctHtml((a[1] / b[1] - 1) * 100)} (전월 대비, ${a[2]}쌍 비교)`; }
+      if (idx && idx.length > 1) { const a = idx.at(-1), b = idx.at(-2); $("#sideIdx").innerHTML = `실거래 지수 ${ymLabel(a[0])} ${pctHtml((a[1] / b[1] - 1) * 100)} (직전 비교 달보다, 단지·면적 ${a[2]}곳 비교). 첫 달 = 100이에요.`; }
     }
     $("#clearSel").onclick = () => { st.sel = null; drawMap(); drawSide(); };
     $("#toCompare").onclick = () => { if (!st.picked.includes(code)) st.picked = [...st.picked.filter(x => x !== "수도권" || st.picked.length > 1), code].slice(-3); drawTrend(); $("#trend").scrollIntoView({ behavior: "smooth", block: "center" }); };
@@ -644,12 +686,17 @@ async function renderRegions(app, focus) {
     const COLORS = ["var(--series-1)", "var(--series-2)", "var(--series-3)"];
     $("#chips").innerHTML = st.picked.map((c, i) => `<span class="chip"><i style="background:${COLORS[i]}"></i>${esc(reg.regions[c]?.name || c)}<button data-rm="${esc(c)}" title="빼기">×</button></span>`).join("");
     const xs = reg.months.slice(-st.range), cut = (m) => m.slice(-st.range);
+    const byIdx = st.tMetric === "idx";
+    $("#trendNote").textContent = byIdx ? "가격지수: 같은 단지·같은 면적끼리만 비교해 만든 통계값이에요. 화면에 보이는 첫 달을 100으로 맞췄어요. 거래가 적은 지역은 선이 비거나 출렁일 수 있고, 마지막 달은 신고가 덜 들어와서 나중에 바뀔 수 있어요."
+      : st.tMetric === "n" ? "가장 최근 달은 신고가 다 들어오지 않아 거래량이 적게 보여요."
+      : "중위값은 그 달에 어떤 집이 많이 팔렸는지에 따라서도 움직여요. 비싼 집이 덜 팔리면 집값이 그대로여도 내려가 보이니, 오르내림은 '가격지수'로 보세요.";
     const pick = { ppy: (r) => r[3], price: (r) => r[2], n: (r) => r[1] }[st.tMetric];
     const conv = (r, v) => st.real && st.tMetric !== "n" ? real(r[0], v) : v;
-    const series = st.picked.map((c, i) => ({ name: reg.regions[c]?.name || c, color: COLORS[i], values: cut(reg.regions[c]?.m || []).map(r => (st.tMetric !== "n" && r[1] < 3) ? null : conv(r, pick(r))) }));
+    const idxOf = (c) => { const m = Object.fromEntries((reg.idx?.[c] || []).map(x => [x[0], st.real ? real(x[0], x[1]) : x[1]])), b = m[xs.find(y => m[y] != null)]; return xs.map(y => m[y] != null ? m[y] / b * 100 : null); };
+    const series = st.picked.map((c, i) => ({ name: reg.regions[c]?.name || c, color: COLORS[i], values: byIdx ? idxOf(c) : cut(reg.regions[c]?.m || []).map(r => (st.tMetric !== "n" && r[1] < 3) ? null : conv(r, pick(r))) }));
     lineChart($("#trend"), {
-      xs, series, zeroBase: st.tMetric === "n", label: "지역 비교 추이", yFmt: st.tMetric === "n" ? (v) => v.toLocaleString() : eokShort,
-      tipRows: (i) => st.picked.map((c, k) => { const r = cut(reg.regions[c]?.m || [])[i]; return r ? `<div><span class="k" style="background:${COLORS[k]}"></span>${esc(series[k].name)}: ${st.tMetric === "n" ? r[1] + "건" : (series[k].values[i] == null ? "-" : won(series[k].values[i])) + ` <span class="note">(${r[1]}건${st.real ? ", 물가 반영" : ""})</span>`}</div>` : ""; }).join(""),
+      xs, series, connectGaps: byIdx, zeroBase: st.tMetric === "n", label: "지역 비교 추이", yFmt: byIdx ? (v) => v.toFixed(0) : st.tMetric === "n" ? (v) => v.toLocaleString() : eokShort,
+      tipRows: (i) => byIdx ? series.map(s => s.values[i] == null ? "" : `<div><span class="k" style="background:${s.color}"></span>${esc(s.name)}: ${s.values[i].toFixed(1)}</div>`).join("") : st.picked.map((c, k) => { const r = cut(reg.regions[c]?.m || [])[i]; return r ? `<div><span class="k" style="background:${COLORS[k]}"></span>${esc(series[k].name)}: ${st.tMetric === "n" ? r[1] + "건" : (series[k].values[i] == null ? "-" : won(series[k].values[i])) + ` <span class="note">(${r[1]}건${st.real ? ", 물가 반영" : ""})</span>`}</div>` : ""; }).join(""),
     });
   }
 
@@ -873,11 +920,12 @@ async function renderApply(app) {
       types.map(t => {
         const sc = bestScore(n, t.type), rt = rateOf(n, t.type), mn = sc ? scoreNum(sc.min) : null;
         const ok = my && mn != null ? (my.total >= mn ? `<span class="badge b-ok">내 점수로 가능</span>` : `<span class="badge b-no">${Math.ceil(mn - my.total)}점 부족</span>`) : "";
-        return `<tr><td>${t.excl}㎡ (${pyeong(t.excl)}평) <span class="note">${esc(String(t.type).trim().replace(/^0+/, ""))}</span></td><td class="num">${t.supply ?? ""}</td><td class="num"><b>${t.price ? won(t.price) : "-"}</b></td>
+        return `<tr><td>전용 ${t.excl}㎡ (${pyeong(t.excl)}평) <span class="note">${esc(String(t.type).trim().replace(/^0+/, ""))}</span></td><td class="num">${t.supply ?? ""}</td><td class="num"><b>${t.price ? won(t.price) : "-"}</b></td>
         <td class="num">${t.ppy ? won(t.ppy) : "-"}</td><td class="num">${t.ppy && newPpy ? pctHtml((t.ppy / newPpy - 1) * 100) : "-"}</td>
         ${hasComp ? `<td class="num">${rt ? (rt.short ? `<span class="down">${rt.text}</span>` : rt.text) : "-"}</td><td class="num">${mn != null ? `<b class="score-pill">${sc.min}</b> / ${sc.avg ?? "-"} / ${sc.max ?? "-"} ${ok}` : "-"}</td>` : ""}</tr>`;
       }).join("") + `</table></div>`;
   };
+  const cardTypes = () => $("#notices").querySelectorAll("table").forEach(cardTable);
   const drawNotices = () => {
     const my = MyScore.calc(MyScore.get());
     const list = visible().filter(n => { const s = applyStatus(n, today); return st.status === "open" ? (s === "open" || s === "soon") : s === st.status; });
@@ -915,6 +963,7 @@ async function renderApply(app) {
         </div>
       </details>`;
     }).join("");
+    cardTypes();
   };
 
   // ---- 당첨 가점 모아보기 ----
@@ -933,6 +982,7 @@ async function renderApply(app) {
         <td class="num">${t?.excl ? `${t.excl}㎡` : esc(String(c.type).trim())}</td><td class="num">${t?.price ? won(t.price) : "-"}</td><td class="num">${rt ? (rt.short ? `<span class="down">${rt.text}</span>` : rt.text) : "-"}</td>
         <td class="num"><b class="score-pill">${mn}</b></td><td class="num">${c.avg ?? "-"}</td>${my ? `<td class="num">${my.total >= mn ? `<span class="badge b-ok">가능</span>` : `<span class="note">${Math.ceil(mn - my.total)}점 부족</span>`}</td>` : ""}</tr>`).join("")
       : `<tr><td class="empty">아직 당첨 가점이 나온 공고가 없어요</td></tr>`;
+    cardTable($("#scoreTbl"));
   };
 
   drawCal(); drawDay(); drawMyScore(); drawNotices(); drawScores();
@@ -955,6 +1005,7 @@ async function renderApply(app) {
 
 // ------------------------------------------------------------------ 화면: 단지 상세
 
+const PYEONG_NOTE = "평은 전용면적(집 안쪽 넓이) 기준이에요. 흔히 말하는 '25평형, 34평형'은 계단·복도 같은 공용면적까지 더한 크기라 더 커요. 보통 전용 59㎡가 24~25평형, 84㎡가 33~34평형이에요.";
 async function renderComplex(app, sgg, cid) {
   app.innerHTML = `<section class="panel"><div class="empty">불러오는 중…</div></section>`;
   let c;
@@ -971,7 +1022,8 @@ async function renderComplex(app, sgg, cid) {
       <div class="note">${esc(regionName(sgg))} ${esc(c.dong)} ${esc(c.jibun)}${c.built ? ` · ${c.built}년 준공` : ""} · <span class="link" data-go="#/regions/${esc(sgg)}">${esc(regionName(sgg))} 시세 보기</span></div>
     </section>
     <section class="panel" id="cGeo"></section>
-    <div class="row"><div class="seg" id="areaTabs" style="flex-wrap:wrap">${areas.map(([a, v]) => `<button class="tab${a === sel ? " on" : ""}" data-v="${a}">${a}㎡ (${pyeong(+a)}평) · ${v.n}건</button>`).join("")}</div></div>
+    <div class="row"><div class="seg" id="areaTabs" style="flex-wrap:wrap">${areas.map(([a, v]) => `<button class="tab${a === sel ? " on" : ""}" data-v="${a}">전용 ${a}㎡ (${pyeong(+a)}평) · ${v.n}건</button>`).join("")}</div></div>
+    <p class="note" style="margin:-4px 0 12px">${PYEONG_NOTE}</p>
     <section class="cards" id="cCards"></section>
     <section class="panel"><div class="row"><h2 style="margin:0">매매·전세 실거래</h2><span class="spacer"></span><div class="seg" id="dRange">${[[1, "1년"], [3, "3년"], [0, "전체"]].map(([v, l]) => `<button class="${v === 3 ? "on" : ""}" data-v="${v}">${l}</button>`).join("")}</div></div>
       <div class="legend"><span><i style="background:var(--series-1);height:8px;width:8px;border-radius:50%"></i>매매</span><span><i style="background:var(--series-2);height:8px;width:8px;border-radius:50%"></i>신고가</span><span><i style="background:var(--series-3);height:8px;width:8px;border-radius:50%"></i>전세</span><span><i style="background:var(--series-1)"></i>3개월 중위가 (통계값)</span><span><i style="background:var(--gapc);height:10px"></i>전세갭 (매매 − 전세)</span></div>
@@ -980,12 +1032,13 @@ async function renderComplex(app, sgg, cid) {
     <section class="panel"><div class="row"><h2 style="margin:0">최근 거래</h2><span class="spacer"></span><label class="note"><input type="checkbox" id="onlyArea" checked> 선택한 면적만</label></div>
       <div class="tbl-wrap"><table id="cTbl"></table></div><div id="cMore" style="text-align:center;margin-top:10px"></div></section>`;
   renderGeo($("#cGeo"), c, sgg);
+  if (!areas.length) $("#dChart").innerHTML = $("#cChart").innerHTML = `<div class="empty">시세로 볼 만한 거래가 없어요. 아래 목록에 해제·직거래만 있어요.</div>`;
   const draw = () => {
     const a = c.areas[sel];
     if (a) {
       const lastP = a.last[0], peak = a.peak[0];
       $("#toMoney").href = `#/money/${sgg}/${lastP}`;
-      const tr = c.trades.filter(t => String(Math.round(t[1])) === sel && !t[6]).sort((x, y) => x[0].localeCompare(y[0]));
+      const tr = c.trades.filter(t => String(Math.round(t[1])) === sel && !t[6] && t[5] !== "직거래" && !t[7]).sort((x, y) => x[0].localeCompare(y[0]));
       const before = tr.filter(t => t[0] < a.last[1]).map(t => t[3]), prevTop = before.length ? Math.max(...before) : null;
       const since6 = ymd(new Date(new Date(LATEST.today + "T00:00:00") - 183 * 864e5));
       const p6 = tr.filter(t => t[0] >= since6).map(t => t[3]).sort((x, y) => x - y), med6 = p6.length ? p6[Math.floor(p6.length / 2)] : null;
@@ -994,13 +1047,13 @@ async function renderComplex(app, sgg, cid) {
         card("직전 최고", prevTop ? won(prevTop) : "-", prevTop ? `최근 거래 ${pctHtml((lastP / prevTop - 1) * 100)}` : "이전 거래 없음") +
         card("6개월 중위가", med6 ? won(med6) : "-", `${p6.length}건 · 통계값`) +
         card("전세가율", a.jr != null ? a.jr.toFixed(1) + "%" : "-", rmed ? `전세 중위 ${won(rmed)} · 갭 ${med6 ? won(Math.max(0, med6 - rmed)) : "-"}` : "최근 6개월 전세 거래 없음") +
-        card("보관 기간 최고가", won(peak), `${a.peak[1]} · 최고 대비 ${(((lastP / peak) - 1) * 100).toFixed(1)}%`);
+        card(`${LATEST.historyFrom.slice(0, 4)}년 이후 최고가`, won(peak), `${a.peak[1]} · 최고 대비 ${(((lastP / peak) - 1) * 100).toFixed(1)}%`);
       let top = 0;
       const sale = tr.map(t => { const hi = top && t[3] > top; top = Math.max(top, t[3]); return [t[0], t[3], t[2], hi]; });
       const drawDeal = (yrs) => dealChart($("#dChart"), sale, (a.rents || []).map(r => [r[0], r[1], r[2]]), yrs);
       drawDeal(3);
       $("#dRange").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; $("#dRange").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); drawDeal(+b.dataset.v); };
-      $("#dNote").textContent = (a.rents || []).length ? "점 하나가 실제 거래 한 건이에요. 선은 3개월 이동 중위값(통계값)이고, 두 선 사이 칸이 전세갭이에요." : "이 면적의 전세 거래가 아직 없거나 전세 자료를 모으는 중이에요. 점 하나가 실제 매매 한 건이에요.";
+      $("#dNote").textContent = (a.rents || []).length ? "점 하나가 실제 거래 한 건이에요(해제·직거래와 시세에서 크게 벗어난 거래는 뺐어요). 선은 3개월 이동 중위값(통계값)이고, 두 선 사이 칸이 전세갭이에요." : "이 면적의 전세 거래가 아직 없거나 전세 자료를 모으는 중이에요. 점 하나가 실제 매매 한 건이에요.";
       const first = a.series[0][0], months = [];
       for (let y = +first.slice(0, 4), m = +first.slice(4); ; m++) { if (m > 12) { y++; m = 1; } const ym = `${y}${String(m).padStart(2, "0")}`; months.push(ym); if (ym >= a.series[a.series.length - 1][0]) break; }
       const map = Object.fromEntries(a.series.map(s => [s[0], s]));
@@ -1012,12 +1065,13 @@ async function renderComplex(app, sgg, cid) {
         tipRows: (i) => { const s = map[months[i]]; return s ? `<div>중위가 ${won(s[1])}</div>${CPI ? `<div>지금 돈 가치로 ${won(real(months[i], s[1]))}</div>` : ""}<div class="note">최저 ${won(s[2])} · 최고 ${won(s[3])} · ${s[4]}건</div>` : `<div class="note">거래 없음</div>`; },
       });
     }
-    const allRows = c.trades.filter(t => !onlyArea || String(Math.round(t[1])) === sel), rows = allRows.slice(0, showN);
+    const allRows = c.trades.filter(t => !onlyArea || !sel || String(Math.round(t[1])) === sel), rows = allRows.slice(0, showN);
     $("#cMore").innerHTML = allRows.length > showN ? `<button class="btn" id="cMoreBtn">더 보기 (${showN} / ${allRows.length}건)</button>` : "";
     if ($("#cMoreBtn")) $("#cMoreBtn").onclick = () => { showN += 30; draw(); };
-    $("#cTbl").innerHTML = rows.length ? `<tr><th>계약일</th><th class="num">전용(평)</th><th class="num">동</th><th class="num">층</th><th class="num">거래가</th><th>구분</th></tr>` +
-      rows.map(t => `<tr><td>${t[0]}</td><td class="num">${t[1]}㎡ (${pyeong(t[1])})</td><td class="num">${esc(t[4])}</td><td class="num">${t[2] ?? ""}</td><td class="num"><b>${won(t[3])}</b>${t[6] ? `<span class="badge b-cancel">해제</span>` : ""}</td><td>${esc(t[5])}</td></tr>`).join("")
+    $("#cTbl").innerHTML = rows.length ? `<tr><th>계약일</th><th class="num">전용 (전용평)</th><th class="num">동</th><th class="num">층</th><th class="num">거래가</th><th>구분</th></tr>` +
+      rows.map(t => `<tr><td>${t[0]}</td><td class="num">${t[1]}㎡ (${pyeong(t[1])}평)</td><td class="num">${esc(t[4]) || "-"}</td><td class="num">${t[2] ?? ""}</td><td class="num"><b>${won(t[3])}</b>${t[6] ? `<span class="badge b-cancel">해제</span>` : ""}</td><td>${t[7] ? `<span class="badge b-direct">시세와 차이 큼</span>` : esc(t[5])}</td></tr>`).join("")
       : `<tr><td class="empty">거래가 없어요</td></tr>`;
+    cardTable($("#cTbl"));
   };
   draw();
   $("#areaTabs").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; sel = b.dataset.v; showN = 30; $("#areaTabs").querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === b)); draw(); };
@@ -1197,100 +1251,21 @@ const REG_DATA = {
 const regZones = (layer, code, day = ymd(new Date())) => REG_DATA.layers[layer].zones.filter(z => z.codes.includes(String(code)) && z.from <= day && (!z.to || day <= z.to));
 
 // ------------------------------------------------------------------ 화면: 자금·대출 계산기
-// 규칙은 2026-12-19 기준으로 정리했어요. 바뀌면 이 블록만 고치면 돼요.
-const RULES_AS_OF = "2026-12-19";
+// 계산 규칙은 calc.js에 있어요. 여기서는 지역 규제 여부만 정해요.
 const REG_GG = new Set([...GG12, ...GG3]); // 규제지역 경기 15곳 (REG_DATA와 같은 목록)
 const REGULATED = { has: (c) => String(c).startsWith("11") || REG_GG.has(String(c)) }; // 서울 전역 + 경기 15곳
-const HOLD = { none: "무주택", first: "무주택 · 생애최초", one: "1주택 (기존 집 처분 조건)", multi: "2주택 이상" };
-
-function loanRules(price, sgg, hold, income, regulatedOverride) {
-  const reg = regulatedOverride ?? REGULATED.has(sgg);
-  const capital = true; // 이 대시보드는 수도권만 다뤄요
-  let ltv, why;
-  if (hold === "multi") { ltv = 0; why = "수도권·규제지역에서 2주택 이상이 집을 더 사는 주담대는 막혀 있어요"; }
-  else if (hold === "first") { ltv = 70; why = "생애최초는 지역과 관계없이 LTV 70%"; }
-  else if (reg && income <= 9000 && price <= 80000 && hold === "none") { ltv = 60; why = "규제지역 서민·실수요자(부부합산 9천만원 이하, 8억 이하 주택)는 60%"; }
-  else if (reg) { ltv = 40; why = "규제지역 LTV 40%"; }
-  else { ltv = 70; why = "비규제 지역 LTV 70%"; }
-  let cap = Infinity, capWhy = "";
-  if (capital) { cap = 60000; capWhy = "수도권·규제지역 주담대는 최대 6억"; }
-  if (reg && price > 250000) { cap = 20000; capWhy = "규제지역 25억 초과 주택은 최대 2억"; }
-  else if (reg && price > 150000) { cap = 40000; capWhy = "규제지역 15억 초과 주택은 최대 4억"; }
-  return { reg, ltv, why, cap, capWhy };
-}
-const payment = (loan, ratePct, years) => { // 원리금균등 월 상환액 (만원)
-  const r = ratePct / 100 / 12, n = years * 12;
-  return r === 0 ? loan / n : loan * r / (1 - Math.pow(1 + r, -n));
-};
-const loanFromPayment = (pay, ratePct, years) => { const r = ratePct / 100 / 12, n = years * 12; return r === 0 ? pay * n : pay * (1 - Math.pow(1 + r, -n)) / r; };
-
-function acqTax(price, big, first) { // 1주택 취득 기준 (만원)
-  const eok = price / 10000;
-  let rate = eok <= 6 ? 1 : eok <= 9 ? eok * 2 / 3 - 3 : 3;
-  rate = Math.round(rate * 100) / 100;
-  const tax = price * rate / 100, edu = tax * 0.1, rural = big ? price * 0.002 : 0;
-  const relief = first && price <= 120000 ? Math.min(200, tax) : 0;
-  return { rate, tax, edu, rural, relief, total: tax + edu + rural - relief };
-}
-function brokerFee(price) { // 매매 중개보수 상한 (만원, 부가세 별도)
-  if (price < 5000) return Math.min(price * 0.006, 25);
-  if (price < 20000) return Math.min(price * 0.005, 80);
-  if (price < 90000) return price * 0.004;
-  if (price < 120000) return price * 0.005;
-  if (price < 150000) return price * 0.006;
-  return price * 0.007;
-}
-
-function moneyCalc(p) {
-  const L = loanRules(p.price, p.sgg, p.hold, p.income);
-  const byLtv = p.price * L.ltv / 100;
-  const dsrRate = p.rate + p.stress;
-  const room = Math.max(0, p.income * p.dsr / 100 - p.debt) / 12; // 월 원리금 여유
-  const byDsr = loanFromPayment(room, dsrRate, p.years);
-  const loan = Math.max(0, Math.floor(Math.min(byLtv, L.cap, byDsr, p.want ?? Infinity)));
-  const bind = loan === 0 ? "ltv" : [["ltv", byLtv], ["cap", L.cap], ["dsr", byDsr]].sort((a, b) => a[1] - b[1])[0][0];
-  const tax = acqTax(p.price, p.big, p.hold === "first");
-  const fee = brokerFee(p.price) * 1.1;
-  const cost = tax.total + fee + p.etc;
-  const need = p.price - loan + cost;
-  return { L, byLtv, byDsr, loan, bind, tax, fee, cost, need, short: need - p.cash, monthly: payment(loan, p.rate, p.years) };
-}
-function maxPrice(p) { // 가진 현금으로 살 수 있는 가장 비싼 집 (만원)
-  let lo = 0, hi = 400000;
-  for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (moneyCalc({ ...p, price: mid }).short <= 0) lo = mid; else hi = mid; }
-  return Math.floor(lo / 100) * 100;
-}
-
 const Money = {
   get() { try { return JSON.parse(localStorage.getItem("money-v1")) || {}; } catch { return {}; } },
   save(v) { localStorage.setItem("money-v1", JSON.stringify(v)); },
 };
 
 
-// 보유세(재산세·종부세) 어림 계산. 공시가격 = 시세 × 비율(아파트 평균 약 69%). 2026년 세법 기준, 세액공제(고령·장기보유)는 빼고 계산.
-function holdTax(price, homes, ratio = 69) {
-  const pub = price * ratio / 100; // 만원
-  const one = homes <= 1;
-  const fmv = one ? (pub <= 30000 ? 43 : pub <= 60000 ? 44 : 45) : 60;
-  const base = pub * fmv / 100;
-  const prog = (x, br) => { let t = 0, prev = 0; for (const [cap, r] of br) { if (x <= prev) break; t += (Math.min(x, cap) - prev) * r; prev = cap; } return t; };
-  const special = one && pub <= 90000; // 1주택 공시 9억 이하 특례세율
-  const prop = prog(base, special ? [[6000, .0005], [15000, .001], [30000, .002], [Infinity, .0035]] : [[6000, .001], [15000, .0015], [30000, .0025], [Infinity, .004]]);
-  const city = base * 0.0014, edu = prop * 0.2;
-  const ded = one ? 120000 : 90000;
-  const cBase = Math.max(0, (pub - ded) * 0.6);
-  let comp = prog(cBase, [[30000, .005], [60000, .007], [120000, .01], [250000, .013], [500000, .015], [940000, .02], [Infinity, .027]]);
-  if (comp > 0) comp = Math.max(0, comp - Math.min(prop, cBase * (special ? .0035 : .004) * fmv / 60)); // 재산세와 겹치는 부분 빼기 (어림)
-  const rural = comp * 0.2;
-  return { pub, fmv, base, prop, city, edu, comp, rural, ded, total: prop + city + edu + comp + rural };
-}
-
 async function renderMoney(app, sggArg, priceArg) {
   const N = await load("news.json").catch(() => null);
   const mort = N?.indicators?.mortgage?.points?.at(-1);
   const saved = Money.get();
   const st = Object.assign({ price: 90000, sgg: "", hold: "none", income: 8000, debt: 0, cash: 30000, rate: mort ? mort[1] : 4.5,
-    years: 30, stress: 3.0, dsr: 40, big: false, etc: 300, pubRatio: 69 }, saved);
+    years: 30, stress: 3.0, dsr: 40, big: false, etc: 300, pubRatio: 69, bankCap: 0, live: true }, saved);
   if (sggArg) st.sgg = sggArg;
   if (priceArg) st.price = +priceArg;
   const regionOpts = ["서울", "경기", "인천"].map(s => `<optgroup label="${s}">` + Object.entries(LATEST.regionNames)
@@ -1309,8 +1284,9 @@ async function renderMoney(app, sggArg, priceArg) {
         <h2 style="margin-top:20px">내 상황</h2>
         <div class="form">
           <label class="f"><span>집 보유</span><select id="mHold">${Object.entries(HOLD).map(([k, v]) => `<option value="${k}"${k === st.hold ? " selected" : ""}>${v}</option>`).join("")}</select></label>
+          <label class="f chk"><input type="checkbox" id="mLive"${st.live ? " checked" : ""}> 이 집에 직접 살 거예요 (종부세 공제가 달라져요)</label>
           ${num("mCash", "지금 쓸 수 있는 현금", st.cash, "만원", "예금·전세보증금 돌려받을 돈 등", 500)}
-          ${num("mIncome", "부부 합산 연소득", st.income, "만원", "세전", 100)}
+          ${num("mIncome", "부부 합산 연소득", st.income, "만원", "세전. 2027년 1월부터는 소득이 전년보다 20% 넘게 늘면 2년 평균, 30% 넘게 늘면 3년 평균으로 보는 방안이 예고돼 있어요(2026-12-18 보도, 확정 전). 해당되면 평균으로 넣어 보세요", 100)}
           ${num("mDebt", "다른 대출 1년 원리금", st.debt, "만원", "신용대출·자동차 할부 등, 없으면 0", 100)}
         </div>
         <h2 style="margin-top:20px">대출 조건</h2>
@@ -1318,6 +1294,7 @@ async function renderMoney(app, sggArg, priceArg) {
           ${num("mRate", "주담대 금리", st.rate, "%", mort ? `최근 은행 평균 ${mort[1]}% (${mort[0].slice(0, 4)}.${mort[0].slice(4)}, 한국은행)` : "", 0.05)}
           ${num("mYears", "만기", st.years, "년", "수도권은 최대 30년", 1)}
           ${num("mStress", "스트레스 금리", st.stress, "%p", "DSR 계산 때만 더하는 금리. 수도권 변동금리 3.0%p, 고정 기간이 길면 줄어요", 0.1)}
+          ${num("mBank", "은행 자체 한도", st.bankCap, "만원", "없으면 0. 정부 규제보다 낮게 정한 은행이 있어요. 국민은행은 집 살 때 받는 주담대를 3억까지만 해 줘요(2026-12-09 기사 기준)", 1000)}
           ${num("mEtc", "기타 비용", st.etc, "만원", "법무사·등기·이사 등 대략", 50)}
         </div>
       </section>
@@ -1327,18 +1304,20 @@ async function renderMoney(app, sggArg, priceArg) {
         <section class="panel" id="mTable"></section>
       </div>
     </div>
-    <p class="note">${RULES_AS_OF} 기준 규칙으로 계산한 <b>대략적인 값</b>이에요: 규제지역은 서울 전역과 경기 15곳(과천·광명·성남 분당·수정·중원·수원 장안·팔달·영통·안양 동안·용인 수지·기흥·의왕·하남·구리·화성 동탄), 수도권 주담대 최대 6억(규제지역 15억 초과 4억, 25억 초과 2억), 은행 DSR 40%. 취득세는 1주택 취득 기준, 중개보수는 법정 상한에 부가세 10%를 더했어요. 디딤돌·보금자리 같은 정책대출은 <a href="#/policy">정책 대출</a> 화면에서 따로 볼 수 있어요. 은행별 심사는 반영하지 않았어요. 실제 한도는 은행 상담으로 확인하세요.</p>`;
+    <p class="note">${RULES_AS_OF} 기준 규칙으로 계산한 <b>대략적인 값</b>이에요: 규제지역은 서울 전역과 경기 15곳(과천·광명·성남 분당·수정·중원·수원 장안·팔달·영통·안양 동안·용인 수지·기흥·의왕·하남·구리·화성 동탄), 수도권 주담대 최대 6억(집값 15억 초과 4억, 25억 초과 2억), 은행 DSR 40%. 취득세는 고른 집 보유 상황에 맞춰 계산하고(집을 계속 갖고 더 사면 2주택은 조정대상지역 8%, 3주택은 8~12%), 중개보수는 법정 상한에 부가세 10%를 더했어요. 디딤돌·보금자리 같은 정책대출은 <a href="#/policy">정책 대출</a> 화면에서 따로 볼 수 있어요. 은행별 심사는 반영하지 않았어요. 실제 한도는 은행 상담으로 확인하세요.</p>`;
   $("#mSgg").value = st.sgg;
   const read = () => {
     const v = (id) => +$(id).value || 0;
     Object.assign(st, { price: v("#mPrice"), sgg: $("#mSgg").value, hold: $("#mHold").value, income: v("#mIncome"), debt: v("#mDebt"),
-      cash: v("#mCash"), rate: v("#mRate"), years: Math.min(50, Math.max(1, v("#mYears"))), stress: v("#mStress"), big: $("#mBig").checked, etc: v("#mEtc") });
+      cash: v("#mCash"), rate: v("#mRate"), years: Math.min(50, Math.max(1, v("#mYears"))), stress: v("#mStress"), big: $("#mBig").checked, etc: v("#mEtc"),
+      bankCap: v("#mBank"), live: $("#mLive").checked });
     Money.save(st);
   };
   const draw = () => {
     read();
     $("#mPriceTxt").textContent = st.price ? won(st.price) : "";
-    const R = moneyCalc(st), L = R.L;
+    const calc = { ...st, reg: REGULATED.has(st.sgg) };
+    const R = moneyCalc(calc), L = R.L;
     $("#mRegTxt").textContent = st.sgg ? (L.reg ? "규제지역 (투기과열지구·조정대상지역)" : "비규제 지역") : "지역을 고르면 규제 여부가 반영돼요";
     const lim = [["ltv", `집값의 ${L.ltv}% (LTV)`, R.byLtv, L.why], ["cap", "대출 최대 금액", L.cap, L.capWhy], ["dsr", `소득 기준 (DSR ${st.dsr}%)`, R.byDsr, `금리 ${st.rate}% + 스트레스 ${st.stress}%p로 계산`]];
     const maxL = Math.max(...lim.map(x => Number.isFinite(x[2]) ? x[2] : 0), 1);
@@ -1354,35 +1333,37 @@ async function renderMoney(app, sggArg, priceArg) {
       <div class="lims">${lim.map(([k, l, v, why]) => `<div class="lim${k === R.bind ? " bind" : ""}"><span>${l}${k === R.bind ? ` <b class="badge b-high">이게 한도를 정해요</b>` : ""}</span><div class="lbar"><div style="width:${Number.isFinite(v) ? Math.max(1, v / maxL * 100) : 100}%"></div></div><span class="num">${Number.isFinite(v) ? won(Math.floor(v)) : "제한 없음"}</span><small>${esc(why || "")}</small></div>`).join("")}</div>
       <h3 style="margin-top:18px">세금·비용</h3>
       <table class="mini"><tbody>
-        <tr><td>취득세 ${R.tax.rate}%</td><td class="num">${won(Math.round(R.tax.tax))}</td></tr>
+        <tr><td>취득세 ${R.tax.rate}%${R.tax.heavy ? ` (${homesAfter(st.hold)}주택 중과)` : ""}</td><td class="num">${won(Math.round(R.tax.tax))}</td></tr>
         <tr><td>지방교육세${st.big ? " · 농어촌특별세" : ""}</td><td class="num">${won(Math.round(R.tax.edu + R.tax.rural))}</td></tr>
         ${R.tax.relief ? `<tr><td>생애최초 감면 (조건 충족 시)</td><td class="num">−${won(Math.round(R.tax.relief))}</td></tr>` : ""}
         <tr><td>중개보수 상한 (부가세 포함)</td><td class="num">${won(Math.round(R.fee))}</td></tr>
         <tr><td>기타 비용</td><td class="num">${won(st.etc)}</td></tr>
+        ${st.hold === "multi" ? `<tr><td colspan="2" class="note">이 집이 세 번째 집이라고 보고 계산했어요. 네 번째부터는 지역과 관계없이 12%예요.</td></tr>` : ""}
         <tr class="sum"><td>합계</td><td class="num">${won(Math.round(R.cost))}</td></tr>
       </tbody></table>
-      <div class="callout">지금 현금으로 이 지역에서 살 수 있는 집값은 최대 <b>${won(maxPrice(st))}</b> 정도예요.</div>`;
-    const homes = st.hold === "multi" ? 2 : 1, H = holdTax(st.price, homes, st.pubRatio || 69);
+      <div class="callout">지금 현금으로 이 지역에서 살 수 있는 집값은 최대 <b>${won(maxPrice(calc))}</b> 정도예요.</div>`;
+    const homes = homesAfter(st.hold), ratio = st.pubRatio || 69, H = holdTax(st.price, homes, ratio, 2027, st.live), H26 = holdTax(st.price, homes, ratio, 2026, st.live);
     $("#mHoldTax").innerHTML = `<h2>세금 한눈에 <span class="note">이 집을 사고 갖고 있으면</span></h2>
       <div class="big-row">
         <div><div class="label">살 때 한 번</div><div class="score-big">${won(Math.round(R.tax.tax + R.tax.edu + R.tax.rural - (R.tax.relief || 0) + R.fee))}</div><div class="note">취득세·지방교육세 + 중개보수</div></div>
-        <div><div class="label">매년 (보유세)</div><div class="score-big">${won(Math.round(H.total))}</div><div class="note">재산세 + 종부세, 한 달 약 ${won(Math.round(H.total / 12))}</div></div>
+        <div><div class="label">매년 (보유세, 2027년 기준)</div><div class="score-big">${won(Math.round(H.total))}</div><div class="note">재산세 + 종부세, 한 달 약 ${won(Math.round(H.total / 12))}${Math.round(H.total) !== Math.round(H26.total) ? ` · 2026년 기준이면 ${won(Math.round(H26.total))}` : ""}</div></div>
       </div>
       <table class="mini" style="margin-top:12px"><tbody>
         <tr><td>공시가격 (시세의 <input type="number" id="mPubRatio" value="${st.pubRatio || 69}" min="30" max="100" step="1" class="tiny-inp">%)</td><td class="num">${won(Math.round(H.pub))}</td></tr>
         <tr><td>재산세 (과세표준 = 공시가격 × ${H.fmv}%${homes === 1 && H.pub <= 90000 ? ", 1주택 특례세율" : ""})</td><td class="num">${won(Math.round(H.prop))}</td></tr>
         <tr><td>도시지역분 · 지방교육세</td><td class="num">${won(Math.round(H.city + H.edu))}</td></tr>
-        <tr><td>종합부동산세 (공시가격 ${won(H.ded)} 넘는 부분${homes === 1 ? ", 1주택" : ", 2주택"})</td><td class="num">${H.comp > 0 ? won(Math.round(H.comp)) : "없음"}</td></tr>
+        <tr><td>종합부동산세 (${H.pub > H.free ? `공시가격 ${won(H.ded)} 넘는 부분 × ${H.compFmv}%, ${homes === 1 ? "1주택" : "이 집만"}` : `공시가격 ${won(H.free)}까지 없음`})</td><td class="num">${H.comp > 0 ? won(Math.round(H.comp)) : "없음"}</td></tr>
         ${H.comp > 0 ? `<tr><td>농어촌특별세 (종부세의 20%)</td><td class="num">${won(Math.round(H.rural))}</td></tr>` : ""}
         <tr class="sum"><td>1년 보유세 합계</td><td class="num">${won(Math.round(H.total))}</td></tr>
       </tbody></table>
-      <p class="note">공시가격은 실제 발표값이 아니라 시세 × 비율로 어림했어요(아파트 평균 약 69%). 정확한 공시가격은 <a href="https://www.realtyprice.kr" target="_blank" rel="noopener">부동산공시가격알리미</a>에서 볼 수 있어요. 재산세는 7월·9월에 반씩, 종부세는 12월에 내요. 60세 이상·5년 이상 보유하면 종부세가 최대 80%까지 줄어드는데 여기선 빼고 계산했어요. <a href="#/terms">용어 사전</a>에서 세금 용어를 쉽게 볼 수 있어요.</p>`;
+      <p class="note">공시가격은 실제 발표값이 아니라 시세 × 비율로 어림했어요(아파트 평균 약 69%). 정확한 공시가격은 <a href="https://www.realtyprice.kr" target="_blank" rel="noopener">부동산공시가격알리미</a>에서 볼 수 있어요. 재산세는 7월·9월에 반씩, 종부세는 12월에 내요. </p><p class="note"><b>종부세는 2026년 12월 2일 국회를 통과한 개정 내용(2027년분)으로 계산했어요.</b> 1주택은 공시가격 14억까지 없고, 넘으면 직접 살 때 14억, 안 살 때 12억을 빼요. 집값에 곱하는 비율은 새 하한인 70%로 봤는데 실제 비율은 시행령으로 정해져요. 2028년에는 세율이 한 번 더 올라요. 나이·거주 기간 세액공제(2027년 한도 800만 원)와 세금 증가 상한(전년의 150%)은 빼고 계산해서 실제 세금은 더 적을 수 있어요.${homes > 1 ? " <b>2주택 이상은 이 집 하나만 계산한 값이에요.</b> 실제로는 가진 집의 공시가격을 모두 더해 매겨서 더 많이 나와요." : ""} <a href="#/terms">용어 사전</a>에서 세금 용어를 쉽게 볼 수 있어요.</p>`;
     $("#mPubRatio").onchange = (e) => { st.pubRatio = Math.min(100, Math.max(30, +e.target.value || 69)); Money.save(st); draw(); };
     const prices = [50000, 70000, 90000, 120000, 150000, 200000];
     $("#mTable").innerHTML = `<h2>집값별로 보면</h2><div class="tbl-wrap"><table><thead><tr><th>집값</th><th class="num">대출</th><th class="num">필요한 현금</th><th class="num">월 상환</th><th></th></tr></thead><tbody>${prices.map(pr => {
-      const r = moneyCalc({ ...st, price: pr });
+      const r = moneyCalc({ ...calc, price: pr });
       return `<tr><td>${won(pr)}</td><td class="num">${won(r.loan)}</td><td class="num">${won(Math.round(r.need))}</td><td class="num">${won(Math.round(r.monthly))}</td><td>${r.short <= 0 ? `<span class="badge b-ok">가능</span>` : `<span class="badge b-no">${won(Math.round(r.short))} 부족</span>`}</td></tr>`;
     }).join("")}</tbody></table></div><p class="note">지금 고른 지역·조건 그대로 집값만 바꿔 계산했어요.</p>`;
+    cardTable($("#mTable table"));
   };
   draw();
   app.querySelectorAll("input, select").forEach(el => el.addEventListener("input", draw));
@@ -1406,7 +1387,7 @@ async function renderIndexPanel(el) {
       <tbody>${keys.map(k => `<tr><td>${k}</td>${recent.slice(1).map(ym => { const v = chg(k, ym); return `<td class="num ${cls(v)}">${v == null ? "-" : (v >= 0 ? "+" : "") + v.toFixed(1) + "%"}</td>`; }).join("")}</tr>`).join("")}</tbody></table>
       <p class="note">전월 대비 변동률. 마지막 달은 신고가 덜 들어와서 바뀔 수 있어요.</p></div>
     </div>
-    <p class="note">실거래 가격지수: 같은 단지·같은 면적이 이번 달과 전달에 모두 거래된 경우만 짝지어 가격 변화의 중앙값을 이어 붙였어요(첫 달 = 100). 이 대시보드가 국토부 실거래가로 직접 계산한 값이라 한국부동산원 공식 지수와는 다를 수 있어요.</p>`;
+    <p class="note">실거래 가격지수: 같은 단지·같은 면적끼리만 비교해서 달마다 시세가 얼마나 움직였는지 계산했어요(첫 달 = 100). 해제·직거래와 시세에서 크게 벗어난 거래는 뺐어요. 이 대시보드가 국토부 실거래가로 직접 계산한 값이라 한국부동산원 공식 지수와는 다를 수 있어요.</p>`;
   const COLORS = ["var(--series-1)", "var(--series-2)", "var(--series-3)", "var(--cmp-1)"];
   const draw = (n) => {
     const xs = allYm.slice(-n);
@@ -1428,22 +1409,22 @@ async function renderTop(app) {
       <div class="seg" id="tSido">${["", "서울", "경기", "인천"].map(v => `<button class="tab${v === st.sido ? " on" : ""}" data-v="${v}">${v || "수도권"}</button>`).join("")}</div>
     </div>
     <div class="top-grid" id="tops"></div>
-    <p class="note">계약일 기준, 해제된 거래는 빼요. 최고가 대비는 같은 단지·같은 면적의 최근 ${LATEST.historyMonths}개월 최고 거래와 비교해요. 한 건의 거래라 층·향·수리 상태에 따라 차이가 클 수 있어요.</p>`;
+    <p class="note">계약일 기준, 해제된 거래는 빼요. 최고가 대비는 같은 단지·같은 면적의 ${sinceTxt()} 최고 거래와 비교하고, 직거래와 시세에서 크게 벗어난 거래는 빼요. 한 건의 거래라 층·향·수리 상태에 따라 차이가 클 수 있어요.</p>`;
   const draw = () => {
     const since = ymd(new Date(Date.now() - st.days * 864e5));
     const T = TRADES.filter(t => !t.cancel && t.date >= since && (!st.sido || sidoOf(t.sgg) === st.sido));
-    const line = (t, right) => `<tr><td>${cLink(t.sgg, t.cid, t.apt)}<div class="note">${esc(regionName(t.sgg))} ${esc(t.dong)} · ${t.area}㎡ · ${t.floor ?? "-"}층 · ${t.date.slice(5)}</div></td><td class="num">${right}</td></tr>`;
+    const line = (t, right) => `<tr><td>${cLink(t.sgg, t.cid, t.apt)}${typeBadges(t)}<div class="note">${esc(regionName(t.sgg))} ${esc(t.dong)} · ${t.area}㎡ · ${t.floor ?? "-"}층 · ${t.date.slice(5)}</div></td><td class="num">${right}</td></tr>`;
     const box = (title, rows, hint) => `<section class="panel"><h2>${title}</h2>${hint ? `<p class="note" style="margin-top:-8px">${hint}</p>` : ""}<table class="top-tbl"><tbody>${rows || `<tr><td class="empty">해당 거래가 없어요</td></tr>`}</tbody></table></section>`;
     const top = [...T].sort((a, b) => b.price - a.price).slice(0, 15);
-    const highs = T.filter(t => t.newHigh).sort((a, b) => b.date.localeCompare(a.date) || b.price - a.price).slice(0, 15);
-    const drops = T.filter(t => t.peak && t.peak > t.price).map(t => ({ t, d: (t.price / t.peak - 1) * 100 })).sort((a, b) => a.d - b.d).slice(0, 15);
+    const highs = T.filter(isHigh).sort((a, b) => b.date.localeCompare(a.date) || b.price - a.price).slice(0, 15);
+    const drops = T.filter(t => isMarket(t) && t.peak && t.peak > t.price).map(t => ({ t, d: (t.price / t.peak - 1) * 100 })).sort((a, b) => a.d - b.d).slice(0, 15);
     const per = {};
     for (const t of T) { const k = t.cid; (per[k] ||= { t, n: 0, ps: [] }).n++; per[k].ps.push(t.price); }
     const busy = Object.values(per).sort((a, b) => b.n - a.n).slice(0, 15);
     const pp = [...T].map(t => ({ t, v: t.price / (t.area / 3.3058) })).sort((a, b) => b.v - a.v).slice(0, 15);
     $("#tops").innerHTML =
       box("가장 비싼 거래", top.map(t => line(t, `<b>${won(t.price)}</b>`)).join("")) +
-      box("신고가 거래", highs.map(t => line(t, `<b>${won(t.price)}</b>${t.prevMax ? `<div class="note">이전 ${won(t.prevMax)} ${pctHtml((t.price / t.prevMax - 1) * 100)}</div>` : ""}`)).join(""), "같은 단지·면적에서 이전 최고가를 넘은 거래") +
+      box("신고가 거래", highs.map(t => line(t, `<b>${won(t.price)}</b><div class="note">이전 ${won(t.prevTop)} ${pctHtml((t.price / t.prevTop - 1) * 100)}</div>`)).join(""), "같은 단지·면적에서 이전 최고가를 넘은 거래") +
       box("최고가 대비 많이 떨어진 거래", drops.map(({ t, d }) => line(t, `<b>${won(t.price)}</b><div class="note">최고 ${won(t.peak)} ${pctHtml(d)}</div>`)).join("")) +
       box("거래가 많은 단지", busy.map(({ t, n, ps }) => `<tr><td>${cLink(t.sgg, t.cid, t.apt)}<div class="note">${esc(regionName(t.sgg))} ${esc(t.dong)}</div></td><td class="num"><b>${n}건</b><div class="note">중위 ${won(ps.sort((a, b) => a - b)[Math.floor(ps.length / 2)])}</div></td></tr>`).join("")) +
       box("평당가 높은 거래", pp.map(({ t, v }) => line(t, `<b>${won(v)}</b><div class="note">/평 · ${won(t.price)}</div>`)).join(""));
@@ -1460,21 +1441,23 @@ function renderGuide(app) {
     <section class="panel callout-warn">이 대시보드는 공공데이터를 정리해 보여주는 참고 자료예요. <b>투자나 계약 판단의 근거로 쓰지 마시고</b>, 실제 거래 전에는 국토부 실거래가 공개시스템, 청약홈 공고문, 은행 상담으로 꼭 확인하세요.</section>
     <section class="panel"><h2>거래 기준</h2>
       ${item("계약일과 신고일", "실거래 신고는 계약 후 30일 안에 해요. 그래서 이 대시보드는 <b>계약일</b> 기준으로 거래를 묶고, 매일 새로 올라온 거래는 <b>처음 본 날</b>(신고가 공개된 날에 가까움)로 따로 표시해요. 최근 한두 달 거래량은 신고가 늦게 들어와 나중에 늘어나요.")}
-      ${item("신고가", "같은 단지·같은 전용면적(소수점 반올림)에서 이 대시보드가 보관한 기간(최근 60개월) 안의 이전 최고 거래가보다 높게 계약된 거래예요. 보관 기간 밖의 더 오래된 최고가는 비교하지 않아요.")}
-      ${item("최고가 대비 하락률", "같은 단지·같은 면적의 보관 기간 최고 거래가와 최근 3개월 거래 중위가(순위 화면) 또는 그 거래가(주요 거래 화면)를 비교한 값이에요. 층·동·수리 상태 차이를 따로 보정하지 않아요.")}
-      ${item("해제", "계약이 취소되어 국토부에 해제 신고된 거래예요. 해제된 거래는 중위가·신고가·지수 계산에서 모두 빼요. 해제일은 해제 신고된 날짜예요.")}
-      ${item("직거래·중개거래", "국토부 자료의 거래 유형을 그대로 보여줘요. 직거래는 시세보다 낮은 가족 간 거래가 섞여 있을 수 있어요.")}
+      ${item("신고가", "같은 단지·같은 전용면적(소수점 반올림)에서 이 대시보드가 가진 거래(" + sinceTxt() + ") 가운데 이전 최고 거래가보다 높게 계약된 거래예요. 그 전의 더 높은 값(예: 2021년)은 비교에 없으니 '역대 최고'가 아닐 수 있어요. 한 번 받은 달은 지우지 않아서 비교 기간은 갈수록 길어져요.")}
+      ${item("최고가 대비 하락률", "같은 단지·같은 면적의 " + sinceTxt() + " 최고 거래가와 최근 3개월 거래 중위가(순위 화면) 또는 그 거래가(주요 거래 화면)를 비교한 값이에요. 층·동·수리 상태 차이를 따로 보정하지 않아요.")}
+      ${item("해제", "계약이 취소되어 국토부에 해제 신고된 거래예요. 해제된 거래는 중위가·신고가·지수 계산에서 모두 빼요. 해제일은 해제 신고된 날짜예요. 몇 달 지나서 해제되는 거래도 있어서, 최근 3개월은 매일, 더 오래된 달은 약 2주에 한 번씩 돌아가며 다시 확인해요.")}
+      ${item("직거래·중개거래", "국토부 자료의 거래 유형을 그대로 보여줘요. 직거래는 시세보다 낮은 가족 간 거래가 섞여 있어서, 거래 목록과 거래량에는 넣지만 중위가·신고가·최고가·지수·전세가율 계산에서는 빼요.")}
+      ${item("시세와 차이 큰 거래", "같은 단지·같은 면적의 앞뒤 1년 거래(3건 이상) 중위가보다 30% 넘게 싸거나 60% 넘게 비싼 거래예요. 금액을 잘못 적었거나 특수한 사정이 있을 수 있어 목록에는 표시만 하고 시세 계산에서는 빼요.")}
+      ${item("평과 평형", PYEONG_NOTE)}
     </section>
     <section class="panel"><h2>통계값 계산</h2>
       ${item("중위가·중위 평당가", "그 달 거래를 가격순으로 줄 세웠을 때 가운데 값이에요. 평당가는 전용면적 3.3058㎡를 1평으로 계산해요. 거래가 3건 미만인 달은 비워 둬요.")}
-      ${item("가격 1년 변화", "최근 3개월 거래의 중위 평당가를 1년 전 같은 3개월과 비교해요. 비교할 거래가 10건 미만이면 표시하지 않아요.")}
+      ${item("가격 1년 변화", "아래 실거래 가격지수의 최근 3개월 평균을 1년 전 같은 3개월과 비교해요. 중위 평당가로 비교하면 비싼 집이 덜 팔린 것만으로도 '하락'으로 보여서 쓰지 않아요.")}
       ${item("거래량 변화", "이번 달은 신고가 덜 들어와서 빼고, 직전 3개월 거래 수를 1년 전 같은 3개월과 비교해요.")}
-      ${item("실거래 가격지수", "같은 단지·같은 면적이 이번 달과 비교 달에 모두 거래된 경우만 짝지어, 가격 비율의 중앙값으로 지수를 이어 붙여요(첫 달 = 100). 한국부동산원 공식 지수가 아니에요.")}
+      ${item("실거래 가격지수", "두 달 이상 거래된 단지·면적마다 '원래 비싼 정도'를 따로 떼어 내고, 남은 값으로 달마다 시세가 얼마나 움직였는지 계산해요(첫 달 = 100, 고정효과 모형). 25% 넘게 벗어난 값은 빼고 다시 맞춰요. 한국부동산원이나 KB의 공식 지수가 아니에요.")}
       ${item("물가 반영 가격", "한국은행 소비자물가지수로 예전 가격을 최근 달의 돈 가치로 바꾼 값이에요. 예: 5년 전 10억에 물가가 15% 올랐다면 지금 돈으로 11억 5천만 원이에요.")}
       ${item("신축 시세 대비 (청약)", "분양가 평당가를 같은 시군구의 준공 5년 이내 아파트 최근 3개월 중위 평당가와 비교해요. 입지·브랜드·면적 차이는 반영하지 않아요.")}
     </section>
     <section class="panel"><h2>계산기</h2>
-      ${item("자금·대출 계산기", "LTV, 대출 최대 금액, DSR(스트레스 금리 포함) 중 가장 작은 값을 대출 한도로 보고, 취득세(1주택 기준)·중개보수 상한·기타 비용을 더해 필요한 현금을 계산해요. 정책대출과 은행별 심사는 반영하지 않아요.")}
+      ${item("자금·대출 계산기", "LTV, 대출 최대 금액, DSR(스트레스 금리 포함) 중 가장 작은 값을 대출 한도로 보고, 취득세(집 수와 조정대상지역에 따른 중과 포함)·중개보수 상한·기타 비용을 더해 필요한 현금을 계산해요. 정책대출과 은행별 심사는 반영하지 않아요.")}
       ${item("청약 가점", "무주택 기간(32점), 부양가족(35점), 통장 가입 기간(17점)을 주택공급규칙 표대로 계산해요. 배우자 통장은 50%를 최대 3점까지 더해요. 실제 자격은 청약홈에서 확인하세요.")}
       ${item("월세 갱신", "계약갱신청구권으로 갱신할 때 올릴 수 있는 한도는 5%예요. 보증금과 월세를 함께 비교할 때는 전월세 전환율(기준금리 + 2%p, 최대 10%)로 환산해요. 지자체 조례로 상한이 더 낮을 수 있어요.")}
     </section>
@@ -1591,6 +1574,7 @@ async function renderSchools(app, regionArg) {
         <td class="num">${s.students?.toLocaleString() ?? "-"}</td><td class="num">${s.perClass?.toFixed(1) ?? "-"}</td><td class="num">${s.perTeacher?.toFixed(1) ?? "-"}</td>
         <td class="num">${s.moveIn ?? "-"}</td><td class="num">${s.moveOut ?? "-"}</td><td class="num">${s.net == null ? "-" : pctHtml(s.net)}</td></tr>`).join("")
       : `<tr><td class="empty">조건에 맞는 학교가 없어요</td></tr>`;
+    cardTable($("#sTbl"));
     $("#sMore").hidden = R.length <= st.shown;
   };
   draw();
@@ -1605,8 +1589,8 @@ async function renderSchools(app, regionArg) {
 // ------------------------------------------------------------------ 화면: 실거래 (왼쪽 필터)
 const trState = { sido: "", sgg: "", dong: "", band: "", basis: "date", days: 30, tab: "all", sort: "date", shown: 100 };
 const BANDS = [["", "전체"], ["0-40", "~40㎡"], ["40-60", "40~60"], ["60-85", "60~85"], ["85-102", "85~102"], ["102-135", "102~135"], ["135-9999", "135㎡~"]];
-const isHigh = (t) => !t.cancel && ((t.prevTop && t.price > t.prevTop) || t.newHigh);
-const isDrop = (t) => !t.cancel && t.prevTop && t.price < t.prevTop;
+const isHigh = (t) => isMarket(t) && !!t.prevTop && t.price > t.prevTop;
+const isDrop = (t) => isMarket(t) && t.prevTop && t.price < t.prevTop;
 function renderTrades(app, sggArg) {
   const st = trState;
   if (sggArg) { st.sgg = sggArg; st.sido = sidoOf(sggArg); st.dong = ""; }
@@ -1633,7 +1617,7 @@ function renderTrades(app, sggArg) {
         </div>
         <div class="tbl-wrap"><table id="trT"></table></div>
         <button class="btn" id="trMore" hidden style="margin-top:12px">더 보기</button>
-        <p class="note">직전 최고 대비: 같은 단지·같은 면적에서 이 거래 전까지(보관 ${LATEST.historyMonths}개월 안) 가장 비쌌던 거래와 비교해요. 전세가율은 같은 단지·면적의 최근 6개월 전세 중위 보증금 ÷ 매매 중위가예요(통계값).</p>
+        <p class="note">직전 최고 대비: 같은 단지·같은 면적에서 이 거래 전까지(${sinceTxt()}) 가장 비쌌던 거래와 비교해요. 전세가율은 같은 단지·면적의 최근 6개월 전세 중위 보증금 ÷ 매매 중위가예요(통계값).</p>
       </section>
     </div>`;
   const fillG = () => {
@@ -1660,11 +1644,12 @@ function renderTrades(app, sggArg) {
       rows.slice(0, st.shown).map(t => {
         const d = t.prevTop ? t.price - t.prevTop : null;
         const badge = isHigh(t) ? `<span class="badge b-high">신고가</span>` : t.cancel ? `<span class="badge b-cancel">해제 ${esc(t.cancelDate || "")}</span>` : "";
-        return `<tr><td>${cLink(t.sgg, t.cid, t.apt)}${badge}<div class="note">${esc(regionName(t.sgg))} ${esc(t.dong)}</div></td><td class="num">${t.area}㎡</td><td class="num">${t.floor ?? ""}층</td>
+        return `<tr><td>${cLink(t.sgg, t.cid, t.apt)}${badge}${typeBadges(t)}<div class="note">${esc(regionName(t.sgg))} ${esc(t.dong)}</div></td><td class="num">${t.area}㎡</td><td class="num">${t.floor ?? ""}층</td>
           <td class="num"><b>${won(t.price)}</b></td><td class="num">${d == null ? `<span class="note">첫 거래</span>` : `<span class="${d >= 0 ? "up" : "down"}">${d >= 0 ? "+" : "−"}${won(Math.abs(d))}</span> <span class="note">(${(d / t.prevTop * 100).toFixed(1)}%)</span>`}</td>
           <td class="num">${t.jr != null ? `${Math.round(t.jr)}% <span class="jrbar"><i style="width:${Math.min(100, t.jr)}%"></i></span>` : `<span class="note">-</span>`}</td>
           <td class="num">${t.date.slice(2).replace(/-/g, ".")}</td><td class="num">${t.firstSeen ? t.firstSeen.slice(2).replace(/-/g, ".") : "-"}</td></tr>`;
       }).join("") : `<tr><td class="empty">조건에 맞는 거래가 없어요</td></tr>`;
+    cardTable($("#trT"));
     $("#trMore").hidden = rows.length <= st.shown;
   };
   fillG(); draw();
@@ -1703,7 +1688,7 @@ async function renderExplore(app, sggArg) {
     <section class="panel"><div class="row"><h2 style="margin:0">단지 목록</h2><span class="spacer"></span>
       <select id="xSort">${[["n", "거래 많은 순"], ["walk", "역에서 가까운 순"], ["last", "최근 거래가 높은 순"], ["drop", "최고가 대비 많이 내린 순"], ["built", "새 아파트 순"], ["jr", "전세가율 높은 순"]].map(([v, l]) => `<option value="${v}"${v === st.sort ? " selected" : ""}>${l}</option>`).join("")}</select></div>
       <div class="tbl-wrap"><table id="xList"></table></div><div id="xMore" style="text-align:center;margin-top:10px"></div>
-      <p class="note">대표 면적은 보관 기간(${LATEST.historyMonths}개월) 거래가 가장 많은 면적이에요. 역대 최고도 이 기간 안의 실거래 최고가예요. 전세가율은 최근 6개월 전세 중위 보증금 ÷ 매매 중위가(통계값)예요.</p>
+      <p class="note">대표 면적은 ${sinceTxt()} 거래가 가장 많은 면적이에요. 최고가도 이 기간 안의 실거래 최고가예요. 전세가율은 최근 6개월 전세 중위 보증금 ÷ 매매 중위가(통계값)예요.</p>
     </section>`;
   $("#xS").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; st.sido = b.dataset.v; st.sgg = ""; st.dong = ""; renderExplore(app); };
   $("#xG").onchange = (e) => { location.hash = `#/explore/${e.target.value}`; };
@@ -1721,15 +1706,15 @@ async function renderExplore(app, sggArg) {
     const today = new Date(LATEST.today + "T00:00:00"), d30 = ymd(new Date(today - 29 * 864e5)), d90 = ymd(new Date(today - 89 * 864e5)), d60 = ymd(new Date(today - 59 * 864e5));
     const T = TRADES.filter(t => t.sgg === st.sgg && (!st.dong || t.dong === st.dong) && !t.cancel);
     const t30 = T.filter(t => t.date >= d30), t60 = T.filter(t => t.date >= d60 && t.date < d30);
-    const ppy = (arr) => { const v = arr.map(t => t.price / (t.area / 3.3058)).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : null; };
+    const ppy = (arr) => { const v = arr.filter(isMarket).map(t => t.price / (t.area / 3.3058)).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : null; };
     const L = list.filter(x => !st.dong || x.dong === st.dong);
     const jrs = L.map(x => x.jr).filter(v => v != null).sort((a, b) => a - b);
     const w = !st.dong ? R?.win?.["30"]?.["전체"]?.[st.sgg] : null;
     const name = regionName(st.sgg) + (st.dong ? " " + st.dong : "");
-    const p30 = ppy(t30), p60 = ppy(t60);
+    const p30 = ppy(t30);
     $("#xCards").innerHTML =
       card("최근 30일 거래", t30.length.toLocaleString() + "건", `직전 30일 ${t60.length.toLocaleString()}건 · 계약일 기준 (신고 늦게 들어와요)`) +
-      card("30일 중위 평당가", p30 ? won(Math.round(p30)) : "-", p30 && p60 ? `직전 30일 대비 ${pctHtml((p30 / p60 - 1) * 100)} · 통계값` : "통계값") +
+      card("30일 중위 평당가", p30 ? won(Math.round(p30)) : "-", "통계값 · 어떤 집이 팔렸는지에 따라 달라져요. 오르내림은 옆의 '가격 변화'로 보세요") +
       card("가격 변화", w?.[0] != null ? pctHtml(w[0]) : "-", w ? `같은 단지·면적 ${w[1]}쌍 비교 · 30일` : st.dong ? "동 단위는 표본이 적어 시군구에서만 보여줘요" : "비교쌍이 부족해요") +
       card("신고가 (30일)", t30.filter(isHigh).length + "건", `직전 최고 대비 하락 ${t30.filter(isDrop).length}건`) +
       card("전세가율", jrs.length >= 3 ? jrs[Math.floor(jrs.length / 2)].toFixed(1) + "%" : "-", jrs.length >= 3 ? `단지 ${jrs.length}곳 중위값 · 통계값` : "전세 자료를 모으는 중이에요");
@@ -1738,15 +1723,17 @@ async function renderExplore(app, sggArg) {
     $("#xHi").innerHTML = hi.length ? `<tr><th>단지</th><th class="num">거래가</th><th class="num">직전 최고 대비</th><th class="num">계약일</th></tr>` + hi.map(t =>
       `<tr><td>${cLink(t.sgg, t.cid, t.apt)}<div class="note">${esc(t.dong)} · ${t.area}㎡</div></td><td class="num"><b>${won(t.price)}</b></td><td class="num"><span class="up">+${won(t.price - t.prevTop)}</span> <span class="note">(${((t.price / t.prevTop - 1) * 100).toFixed(1)}%)</span></td><td class="num">${t.date.slice(2).replace(/-/g, ".")}</td></tr>`).join("")
       : `<tr><td class="empty">최근 3개월 신고가가 없어요</td></tr>`;
+    cardTable($("#xHi"));
     const notices = (A?.notices || []).filter(n => String(n.sgg || "") === st.sgg);
     renderSupply($("#xSup"), S, st.sgg, name, notices.length, L);
     const sorters = { n: (a, b) => b.n - a.n, walk: (a, b) => (a.geo?.st?.[0]?.[2] ?? 999) - (b.geo?.st?.[0]?.[2] ?? 999), last: (a, b) => b.last[0] - a.last[0], drop: (a, b) => (a.last[0] / a.peak[0]) - (b.last[0] / b.peak[0]), built: (a, b) => (b.built || 0) - (a.built || 0), jr: (a, b) => (b.jr ?? -1) - (a.jr ?? -1) };
     const rows = [...L].sort(sorters[st.sort]);
-    $("#xList").innerHTML = rows.length ? `<tr><th>단지</th><th class="num">입주</th><th class="num">대표 면적</th><th class="num">역대 최고</th><th class="num">최근 거래</th><th class="num">최고 대비</th><th class="num">전세가율</th><th>가까운 역</th><th class="num">거래 수</th></tr>` +
+    $("#xList").innerHTML = rows.length ? `<tr><th>단지</th><th class="num">입주</th><th class="num">대표 면적</th><th class="num">${LATEST.historyFrom.slice(0, 4)}년 이후 최고</th><th class="num">최근 거래</th><th class="num">최고 대비</th><th class="num">전세가율</th><th>가까운 역</th><th class="num">거래 수</th></tr>` +
       rows.slice(0, st.shown).map(x => `<tr><td>${cLink(st.sgg, x.cid, x.apt)}<div class="note">${esc(x.dong)}</div></td><td class="num">${x.built || "-"}</td><td class="num">${x.area}㎡ <span class="note">(${pyeong(x.area)}평)</span></td>
         <td class="num">${won(x.peak[0])}<div class="note">${x.peak[1].slice(2).replace(/-/g, ".")}</div></td><td class="num"><b>${won(x.last[0])}</b><div class="note">${x.last[1].slice(2).replace(/-/g, ".")}</div></td>
         <td class="num">${pctHtml((x.last[0] / x.peak[0] - 1) * 100)}</td><td class="num">${x.jr != null ? Math.round(x.jr) + "%" : `<span class="note">-</span>`}</td><td>${x.geo?.st?.[0] ? `${esc(x.geo.st[0][0])}<div class="note">도보 약 ${x.geo.st[0][2]}분</div>` : `<span class="note">-</span>`}</td><td class="num">${x.n}</td></tr>`).join("")
       : `<tr><td class="empty">거래된 단지가 없어요</td></tr>`;
+    cardTable($("#xList"));
     $("#xMore").innerHTML = rows.length > st.shown ? `<button class="btn" id="xMoreBtn">더 보기 (${st.shown} / ${rows.length}곳)</button>` : "";
     if ($("#xMoreBtn")) $("#xMoreBtn").onclick = () => { st.shown += 50; draw(); };
   };
@@ -1875,7 +1862,7 @@ async function renderMapPage(app, sggArg) {
           <button class="c2${st.onlyStation ? " on" : ""}" data-v="only">역세권 단지만</button></div>
       </div>
       <div id="bigMap" class="bigmap"></div>
-      <div class="legend" style="margin-top:10px">${DROP_COLORS.map(([, c, l]) => `<span><i style="background:${c};height:10px;width:10px;border-radius:50%"></i>${l}</span>`).join("")}<span><i style="background:#9a9a9a;height:10px;width:10px;border-radius:50%"></i>거래 적음</span><span class="note">· 점 크기 = 거래 수 · 색 = 대표 면적의 최근 거래가가 보관 기간 최고가보다 얼마나 낮은지</span></div>
+      <div class="legend" style="margin-top:10px">${DROP_COLORS.map(([, c, l]) => `<span><i style="background:${c};height:10px;width:10px;border-radius:50%"></i>${l}</span>`).join("")}<span><i style="background:#9a9a9a;height:10px;width:10px;border-radius:50%"></i>거래 적음</span><span class="note">· 점 크기 = 거래 수 · 색 = 대표 면적의 최근 거래가가 ${sinceTxt()} 최고가보다 얼마나 낮은지</span></div>
       <p class="note" id="mpNote"></p>
     </section>`;
   $("#mpS").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; st.sido = b.dataset.v; st.sgg = ""; renderMapPage(app); };
@@ -1899,8 +1886,8 @@ async function renderMapPage(app, sggArg) {
     L.circleMarker(c.geo.ll, { radius: Math.min(14, 4 + Math.sqrt(n) * 0.6), color: "#fff", weight: 1.5, fillColor: dropColor(drop), fillOpacity: 0.9 })
       .bindTooltip(esc(c.apt))
       .bindPopup(`<b>${esc(c.apt)}</b>${isStationArea(c.geo) ? ` <span class="badge" style="background:#222;color:#fff">역세권</span>` : ""}<div class="note">${esc(c.dong)}${c.built ? ` · ${c.built}년` : ""} · 거래 ${n}건</div>
-        <div style="margin-top:6px">${area}㎡ (${pyeong(+area)}평) 최근 <b>${won(v.last[0])}</b> <span class="note">${v.last[1]}</span></div>
-        <div>보관 기간 최고 ${won(v.peak[0])} ${drop != null ? `(${drop >= 0 ? "+" : ""}${drop.toFixed(1)}%)` : ""}</div>
+        <div style="margin-top:6px">전용 ${area}㎡ (${pyeong(+area)}평) 최근 <b>${won(v.last[0])}</b> <span class="note">${v.last[1]}</span></div>
+        <div>${LATEST.historyFrom.slice(0, 4)}년 이후 최고 ${won(v.peak[0])} ${drop != null ? `(${drop >= 0 ? "+" : ""}${drop.toFixed(1)}%)` : ""}</div>
         ${s0 ? `<div>${esc(s0[0])} 도보 약 ${s0[2]}분</div>` : ""}${["초", "중", "고"].filter(l => c.geo.sc?.[l]).map(l => `<div class="note">${l} ${esc(c.geo.sc[l][0])} 약 ${c.geo.sc[l][2]}분</div>`).join("")}
         <div style="margin-top:6px"><a href="#/c/${esc(st.sgg)}/${esc(cid)}">단지 상세 보기 →</a></div>`)
       .addTo(m);
@@ -1923,12 +1910,12 @@ function miniMap(el, c) {
 async function renderStrip() {
   const s = LATEST.summary, N = await load("news.json").catch(() => null), I = N?.indicators || {};
   const last = (id) => I[id]?.points?.at(-1);
-  const t = LATEST.today;
+  const t = LATEST.tradeDay, day = newDay();
   const item = (l, v, cls = "") => `<span class="st-i"><span class="st-l">${l}</span> <b class="${cls}">${v}</b></span>`;
-  const hiCount = TRADES.filter(x => x.firstSeen === t && isHigh(x)).length, dropCount = TRADES.filter(x => x.firstSeen === t && isDrop(x)).length;
+  const fresh = TRADES.filter(x => isNew(x) && !x.cancel), hiCount = fresh.filter(isHigh).length, dropCount = fresh.filter(isDrop).length;
   const parts = [
     `<span class="st-i"><b>시장 요약</b> <span class="st-l">기준 ${+t.slice(5, 7)}.${+t.slice(8)} ${LATEST.tracking ? "신고분" : "계약분"}</span></span>`,
-    LATEST.tracking ? item("오늘 신고가", hiCount + "건", "up") + item("직전 최고 대비 하락", dropCount + "건", "down") + item("오늘 새 거래", s.newToday.toLocaleString() + "건") : "",
+    LATEST.tracking ? item(`${day} 신고가`, hiCount + "건", "up") + item("직전 최고 대비 하락", dropCount + "건", "down") + item(`${day} 새 거래`, fresh.length.toLocaleString() + "건") : "",
     item("해제 신고(7일)", s.cancelled + "건"), item("7일 거래", s.last7days.toLocaleString() + "건"),
     last("base") ? item("기준금리", last("base")[1].toFixed(2) + "%") : "",
     last("mortgage") ? item("주담대", last("mortgage")[1].toFixed(2) + "%") : "",
@@ -2028,14 +2015,14 @@ function donut(title, parts, center, centerLabel, size = 132) {
       <text x="${r}" y="${r + 2}" text-anchor="middle" class="center-v">${center}</text><text x="${r}" y="${r + 18}" text-anchor="middle" class="center-l">${centerLabel}</text></svg>
     <div><div class="d-title">${title}</div><ul>${parts.map(p => `<li><i style="background:${p.color}"></i>${esc(p.label)}<b>${total ? Math.round(p.value / total * 100) : 0}%</b></li>`).join("")}</ul></div></div>`;
 }
-const CAT = ["var(--cat-1)", "var(--cat-2)", "var(--cat-3)", "var(--cat-4)", "var(--cat-0)"];
+const CAT = ["var(--cat-1)", "var(--cat-3)", "var(--cat-4)", "var(--cat-2)", "var(--cat-0)"]; // 파란색은 가장 작은 몫에만
 function mixDonuts(T, basis) {
   const n = T.length;
   const hi = T.filter(isHigh).length, dn = T.filter(isDrop).length, first = T.filter(t => !t.prevTop).length;
   const band = (lo, hi2) => T.filter(t => t.area > lo && t.area <= hi2).length;
   const price = (lo, hi2) => T.filter(t => t.price > lo && t.price <= hi2).length;
   return `<div class="donuts">
-    ${donut(`직전 최고가와 비교 (${basis})`, [{ label: "신고가", value: hi, color: CAT[0] }, { label: "직전 최고보다 낮음", value: dn, color: CAT[1] }, { label: "첫 거래·같은 값", value: Math.max(0, n - hi - dn), color: CAT[4] }], n.toLocaleString(), "거래")}
+    ${donut(`직전 최고가와 비교 (${basis})`, [{ label: "신고가", value: hi, color: CAT[0] }, { label: "직전 최고보다 낮음", value: dn, color: "var(--cat-low)" }, { label: "첫 거래·직거래 등", value: Math.max(0, n - hi - dn), color: CAT[4] }], n.toLocaleString(), "거래")}
     ${donut("면적대", [{ label: "60㎡ 이하", value: band(0, 60), color: CAT[0] }, { label: "60~85㎡", value: band(60, 85), color: CAT[1] }, { label: "85~135㎡", value: band(85, 135), color: CAT[2] }, { label: "135㎡ 초과", value: band(135, 9999), color: CAT[3] }], "", "")}
     ${donut("가격대", [{ label: "6억 이하", value: price(0, 60000), color: CAT[0] }, { label: "6~10억", value: price(60000, 100000), color: CAT[1] }, { label: "10~15억", value: price(100000, 150000), color: CAT[2] }, { label: "15억 초과", value: price(150000, 1e9), color: CAT[3] }], "", "")}
   </div>`;
@@ -2058,393 +2045,10 @@ function renderGlance(el) {
     ${mixDonuts(T, "최근 30일")}`;
 }
 
-// ------------------------------------------------------------------ 부동산 용어 사전 (쉬운 설명 + 숫자 예시)
-// 숫자 예시는 이해를 돕는 가상 계산이에요. 규정 숫자는 2026-12-19 기준이고 바뀔 수 있어요.
-const TERMS = [
-  // 대출
-  ["대출", "LTV", "주택담보인정비율", "집값에서 대출을 최대 몇 %까지 받을 수 있는지 정한 비율이에요. 집을 담보로 잡을 때 '집값 대비 대출 한도'라고 보면 돼요.",
-    "10억 아파트, LTV 40%면 대출은 최대 4억이에요. 나머지 6억은 내 돈(자기자본)이 있어야 해요. 같은 집이 비규제지역이라 LTV 70%면 7억까지 가능해요. 다만 수도권은 주담대 한도 6억 같은 별도 상한이 함께 걸려요."],
-  ["대출", "DTI", "총부채상환비율", "1년 소득 중 '주택담보대출 원리금 + 다른 대출 이자'가 몇 %인지 보는 비율이에요. 소득에 비해 갚을 돈이 너무 많지 않은지 확인해요.",
-    "연봉 6천만 원, DTI 40%면 1년에 주담대 원리금+다른 대출 이자로 2,400만 원(한 달 200만 원)까지만 허용돼요."],
-  ["대출", "DSR", "총부채원리금상환비율", "DTI보다 엄격한 기준이에요. 주담대뿐 아니라 신용대출·자동차 할부 등 모든 대출의 '원금+이자'를 합쳐 연소득으로 나눠요. 은행은 보통 40%까지예요.",
-    "연봉 6천만 원 × 40% = 1년에 2,400만 원까지 갚을 수 있어요. 이미 신용대출로 1년에 600만 원을 갚고 있다면 주담대로 쓸 수 있는 건 1,800만 원(한 달 150만 원)이에요. 금리 4.5%·30년이면 약 3억까지 빌릴 수 있어요."],
-  ["대출", "스트레스 DSR", "", "앞으로 금리가 오를 수 있다고 가정하고, 실제 금리에 '가산 금리'를 더해서 DSR을 계산하는 방식이에요. 그래서 빌릴 수 있는 돈이 줄어들어요.",
-    "실제 금리 4.5%에 스트레스 금리 3%p를 더하면 7.5%로 계산해요. 같은 연봉 6천만 원이라도 한도가 약 3억 → 약 2억 1천만 원으로 줄어요. (가산 폭은 지역·시기마다 달라요)"],
-  ["대출", "원리금균등 / 원금균등", "", "원리금균등은 매달 내는 돈(원금+이자)이 똑같아요. 원금균등은 매달 갚는 원금이 같아서 처음엔 많이 내고 갈수록 줄어요. 전체 이자는 원금균등이 더 적어요.",
-    "3억을 4.5%, 30년으로 빌리면 원리금균등은 매달 약 152만 원으로 같아요. 원금균등은 첫 달 약 196만 원에서 시작해 마지막 달엔 약 84만 원이에요."],
-  ["대출", "주담대", "주택담보대출", "산 집을 담보로 은행에서 빌리는 돈이에요. 못 갚으면 은행이 집을 팔아 돈을 가져갈 수 있어요.",
-    "9억 집을 사면서 4억을 주담대로 빌리면, 집 등기부에 은행이 '근저당'을 설정해요(보통 대출금의 120%인 4억 8천만 원)."],
-  ["대출", "중도상환수수료", "", "약속한 기간보다 일찍 대출을 갚을 때 내는 수수료예요. 보통 3년 안에 갚으면 내고, 시간이 지날수록 줄어요.",
-    "1억을 일찍 갚고 수수료율이 1.2%, 남은 기간 비율이 절반이면 1억 × 1.2% × 0.5 = 60만 원이에요."],
-  // 세금
-  ["세금", "취득세", "", "집을 살 때 한 번 내는 세금이에요. 1주택이면 6억 이하 1%, 9억 초과 3%, 그 사이는 가격에 따라 조금씩 올라가요. 지방교육세·농어촌특별세가 붙어요.",
-    "7억 집(1주택, 85㎡ 이하): 세율 = 7억 × 2/3억 − 3 = 약 1.67% → 취득세 약 1,167만 원 + 지방교육세 약 117만 원 = 약 1,283만 원. 자금 계산기에서 바로 계산돼요."],
-  ["세금", "재산세", "", "매년 6월 1일에 집을 가진 사람이 내는 세금이에요. 7월·9월에 나눠 내요. 공시가격을 기준으로 계산해요.",
-    "공시가격 6억 집(1주택)이면 1년에 대략 80~100만 원 안팎이에요. 정확한 금액은 위택스에서 조회할 수 있어요."],
-  ["세금", "종합부동산세", "종부세", "가진 집들의 공시가격 합이 일정 금액을 넘으면 추가로 내는 세금이에요. 1세대 1주택은 공시가격 12억까지는 안 내요.",
-    "1주택자 공시가격 10억 → 종부세 없음. 공시가격 15억 → 12억을 넘는 3억 부분에 대해 내요(나이·보유 기간에 따라 깎아줘요)."],
-  ["세금", "양도소득세", "양도세", "집을 팔아 남은 이익(판 값 − 산 값 − 비용)에 매기는 세금이에요. 1세대 1주택을 2년 이상 가졌으면(규제지역에서 샀다면 2년 거주도) 12억까지는 세금이 없어요.",
-    "5억에 사서 9억에 팔았고 1세대 1주택 요건을 채웠다면 양도세 0원이에요. 같은 집이 2주택 중 하나라면 이익 4억에 세금이 붙어요."],
-  // 청약
-  ["청약", "청약 가점제", "", "점수가 높은 순서로 당첨자를 뽑는 방식이에요. 만점은 84점: 무주택기간 32점 + 부양가족 35점 + 청약통장 가입기간 17점.",
-    "무주택 10년(22점) + 부양가족 2명(15점) + 통장 12년(14점) = 51점. 서울 인기 단지는 60~70점대가 많이 나와요. 청약 탭의 '내 가점 계산기'로 계산해 보세요."],
-  ["청약", "추첨제", "", "점수와 상관없이 무작위로 당첨자를 뽑아요. 전용 85㎡ 초과나 일부 물량은 추첨 비율이 높아요. 가점이 낮은 1~2인 가구에 기회가 돼요.",
-    "어떤 단지 84㎡ 100가구 중 추첨이 40%면 40가구는 점수 없이 추첨으로 뽑아요(무주택자 우선 배정이 있는 경우가 많아요)."],
-  ["청약", "특별공급", "특공", "신혼부부·생애최초·다자녀·노부모부양·신생아 가구 등에게 따로 떼어 놓은 물량이에요. 일반공급보다 먼저 신청해요. 평생 한 번만 당첨될 수 있어요.",
-    "1,000가구 중 400가구가 특별공급이면, 신혼부부는 일반 가점 경쟁 없이 신혼부부끼리(소득·자녀 수 기준) 경쟁해요."],
-  ["청약", "1순위", "", "청약통장 가입 기간·납입 횟수(또는 예치금) 같은 조건을 채운 사람이에요. 1순위에서 다 차면 2순위까지 기회가 오지 않아요.",
-    "수도권 민영주택이라면 보통 통장 가입 1년 + 지역별 예치금(서울 85㎡ 이하 300만 원)이 기준이에요. 투기과열지구는 2년이에요."],
-  ["청약", "무순위 청약", "줍줍", "당첨자가 계약을 안 해서 남은 집을 다시 뽑는 거예요. 조건이 거의 없어 경쟁률이 아주 높을 때가 많아요.",
-    "10가구가 남았는데 5만 명이 신청하면 경쟁률은 5,000 대 1이에요. 청약 탭에서 '무순위·잔여'로 따로 볼 수 있어요."],
-  ["청약", "분양가상한제", "", "새 아파트 분양 가격이 너무 비싸지지 않도록 '땅값 + 지어진 비용' 이상으로 받지 못하게 하는 제도예요. 대신 전매제한·실거주 의무가 붙을 수 있어요.",
-    "주변 시세가 15억인데 분양가가 11억이면 '시세 차익' 기대 때문에 경쟁률이 높아져요."],
-  ["청약", "전매제한", "", "분양받은 집을 일정 기간 다른 사람에게 팔지 못하게 하는 규정이에요.",
-    "전매제한 3년이면 당첨일로부터 3년 동안은 분양권이나 집을 팔 수 없어요."],
-  // 시장
-  ["시장", "실거래가", "", "실제로 계약한 금액이에요. 계약 후 30일 안에 신고해서 국토교통부가 공개해요. 이 대시보드의 '거래가'가 모두 실거래가예요.",
-    "같은 단지 84㎡가 12월 3일 10억 2천에 계약됐다면, 늦어도 1월 초에는 공개돼요. 그래서 최근 한 달 거래량은 나중에 더 늘어나요."],
-  ["시장", "호가", "", "집주인이 '이 가격에 팔겠다'고 내놓은 가격이에요. 실제 거래가가 아니라서 실거래가와 차이가 날 수 있어요.",
-    "호가 11억으로 나온 집이 실제로는 10억 5천에 거래되기도 해요."],
-  ["시장", "신고가", "", "같은 단지·같은 면적에서 지금까지 가장 비싼 거래 기록을 깬 거래예요. 이 대시보드는 보관한 60개월 안에서 비교해요.",
-    "84㎡ 최고 거래가 9억 8천이었는데 10억 1천에 거래되면 신고가예요."],
-  ["시장", "해제 거래", "", "신고까지 했다가 나중에 계약이 취소된 거래예요. 신고가로 올라왔다가 취소되는 경우도 있어서 꼭 같이 봐야 해요.",
-    "11월 5일 12억 신고 → 11월 20일 '해제'로 바뀌면 그 12억 거래는 없던 일이 돼요."],
-  ["시장", "전세가율", "", "매매가 대비 전세가의 비율이에요. 높을수록 집값과 전세값 차이가 작다는 뜻이에요.",
-    "매매 10억, 전세 6억 → 전세가율 60%. 전세가율이 80%를 넘으면 집값이 조금만 내려도 전세금을 돌려받기 어려워질 수 있어요(깡통전세 위험)."],
-  ["시장", "전세갭 / 갭투자", "", "매매가와 전세가의 차이(갭)예요. 갭투자는 전세를 끼고 그 차이만큼의 돈으로 집을 사는 방식이에요.",
-    "매매 8억, 전세 6억 → 갭 2억. 2억(+세금·비용)만 있으면 살 수 있지만, 전세 가격이 떨어지면 돌려줄 돈이 부족해질 수 있어요."],
-  ["시장", "깡통전세", "", "집값이 전세금보다 낮아지거나 비슷해져서, 집을 팔아도 전세금을 다 돌려받기 어려운 집이에요.",
-    "전세 3억에 살고 있는데 집값이 2억 8천으로 떨어지면 깡통전세예요. 전세보증보험으로 대비할 수 있어요."],
-  ["시장", "전용면적 / 공급면적", "", "전용면적은 현관 안쪽, 우리 집만 쓰는 공간이에요. 공급면적은 전용에 계단·복도 같은 공용 부분을 더한 거예요. 실거래가는 전용면적으로 표시돼요.",
-    "흔히 말하는 '34평'은 공급면적 약 112㎡이고, 전용면적은 84㎡(약 25평)예요."],
-  ["시장", "규제지역", "투기과열지구·조정대상지역", "집값이 많이 오르는 곳을 정부가 지정해서 대출(LTV)·세금·청약 규칙을 더 엄격하게 하는 지역이에요. 2026-12-19 기준 서울 전역과 경기 15곳이에요.",
-    "같은 9억 집이라도 규제지역이면 LTV 40%(3억 6천), 비규제지역이면 70%(6억 상한 적용)로 대출 한도가 크게 달라요. 자금 계산기가 자동으로 반영해요."],
-  ["시장", "토지거래허가구역", "", "이 구역에서 일정 면적 이상의 집·땅을 사려면 구청 허가를 받아야 해요. 보통 실제로 들어가 살아야 하고 전세를 끼고 사기(갭투자) 어려워요.",
-    "허가구역 아파트를 사면 일정 기간(보통 2년) 직접 살아야 해서, 전세를 놓고 나중에 들어가는 계획은 안 돼요."],
-  ["시장", "미분양 / 준공 후 미분양", "", "분양했는데 팔리지 않은 집이에요. 다 지었는데도 안 팔린 집은 '준공 후 미분양'(악성 미분양)이라고 해요. 많으면 그 지역 공급이 넘친다는 신호일 수 있어요.",
-    "어느 시의 미분양이 1년 사이 200호 → 1,500호로 늘었다면 수요보다 공급이 많아졌을 가능성이 커요. 지역 탐색 → 지역 수급에서 볼 수 있어요."],
-  ["시장", "재건축 / 재개발", "", "재건축은 오래된 아파트를 허물고 새로 짓는 거예요. 재개발은 낡은 주택가 전체(도로·기반시설 포함)를 새로 정비하는 거예요.",
-    "1980년대 지은 아파트가 안전진단 → 조합 설립 → 사업시행인가 → 관리처분 → 이주·철거 → 착공 순서로 진행되고, 보통 10년 넘게 걸려요."],
-  // 임대차
-  ["임대차", "계약갱신청구권", "", "전·월세 세입자가 한 번 더(2년) 계약을 연장해 달라고 요구할 수 있는 권리예요. 집주인이 직접 들어가 사는 경우 등이 아니면 거절할 수 없어요.",
-    "2024년 12월에 2년 전세 계약 → 2026년 12월 끝날 때 갱신청구권을 쓰면 2028년 12월까지 살 수 있어요."],
-  ["임대차", "전월세 상한 5%", "", "계약을 갱신할 때 보증금이나 월세를 5%까지만 올릴 수 있어요.",
-    "전세 4억이면 갱신 때 최대 4억 2천만 원까지만 올릴 수 있어요. '내 집 마련 → 전월세 갱신'에서 계산돼요."],
-  ["임대차", "전월세 전환율", "", "전세 보증금 일부를 월세로 바꿀 때 쓰는 비율이에요. 법정 상한은 '기준금리 + 2%p'(최대 10%)예요.",
-    "기준금리 3.25%면 상한 5.25%. 보증금 1억을 월세로 돌리면 1억 × 5.25% ÷ 12 = 월 약 43만 7천 원이 상한이에요."],
-  ["임대차", "확정일자 · 전입신고", "대항력", "이사하면 전입신고와 확정일자를 받아야 집이 경매로 넘어가도 내 보증금을 먼저 돌려받을 수 있는 순서(우선변제권)가 생겨요.",
-    "이사 당일 주민센터(또는 정부24)에서 전입신고 + 확정일자 → 다음 날 0시부터 효력이 생겨요."],
-  ["임대차", "전세보증보험", "", "집주인이 전세금을 못 돌려줄 때 보증기관(HUG 등)이 대신 돌려주는 보험이에요.",
-    "전세 3억, 보증료율 연 0.1~0.2%대면 2년에 약 60~120만 원 정도예요. 깡통전세 위험이 있으면 꼭 알아보세요."],
-  // 매매·계약 (집 사는 순서)
-  ["매매·계약", "등기부등본", "등기사항전부증명서", "그 집의 주인이 누구인지, 대출(빚)이 얼마나 걸려 있는지 적힌 공식 서류예요. 인터넷등기소에서 몇백 원이면 누구나 뗄 수 있어요. 표제부(집 정보)·갑구(소유권)·을구(근저당 같은 빚)로 나뉘어요.",
-    "계약 전에 을구를 봤더니 '근저당 채권최고액 3억 6천만 원'이 있다면 그 집에 약 3억 원 대출이 있다는 뜻이에요. 계약 당일·잔금 당일에도 다시 떼 보세요."],
-  ["매매·계약", "근저당 / 채권최고액", "", "집을 담보로 돈을 빌리면 은행이 등기부에 '근저당'을 올려요. 채권최고액은 은행이 최대로 받아 갈 수 있는 금액으로, 보통 실제 대출의 110~120%로 적어요.",
-    "채권최고액 2억 4천만 원 ÷ 1.2 = 실제 대출은 약 2억 원이에요. 전세로 들어갈 집이라면 이 금액 + 내 보증금이 집값보다 너무 크면 위험해요."],
-  ["매매·계약", "가계약금", "", "정식 계약서를 쓰기 전에 집을 잡아 두려고 먼저 보내는 돈이에요. 문자로 조건(가격·잔금일 등)을 분명히 남겨야 나중에 다툼이 줄어요.",
-    "10억 아파트에 가계약금 500만 원을 보냈다가 내가 마음을 바꾸면 보통 그 500만 원을 돌려받기 어려워요."],
-  ["매매·계약", "계약금 · 중도금 · 잔금", "", "집값을 나눠 내는 순서예요. 계약할 때 계약금(보통 10%), 중간에 중도금, 이사(소유권 이전) 때 나머지 잔금을 내요.",
-    "8억 아파트: 계약금 8천만 원 → 한 달 뒤 중도금 2억 → 두 달 뒤 잔금 5억 2천만 원(이때 주담대를 받아 같이 내는 경우가 많아요)."],
-  ["매매·계약", "배액배상", "계약 해제", "중도금을 내기 전에는 계약을 깰 수 있어요. 사는 사람은 계약금을 포기하고, 파는 사람은 받은 계약금의 2배를 돌려줘야 해요.",
-    "계약금 8천만 원을 받은 집주인이 '더 비싸게 팔겠다'며 계약을 깨려면 1억 6천만 원을 돌려줘야 해요. 중도금이 들어간 뒤에는 이렇게 깰 수 없어요."],
-  ["매매·계약", "소유권이전등기", "", "잔금을 다 내고 등기부에 내 이름을 주인으로 올리는 절차예요. 보통 법무사가 대신 해 주고, 이때 취득세도 같이 내요.",
-    "잔금일에 법무사 수수료 수십만 원 + 취득세 + 채권 할인 비용 등이 함께 들어가요. 예산에 '부대비용'으로 집값의 1.5~4% 정도를 잡아 두세요."],
-  ["매매·계약", "중개보수", "복비", "공인중개사에게 내는 수수료예요. 거래 금액에 따라 법으로 정한 최고 요율 안에서 협의해요.",
-    "매매 9억 원이면 상한 요율 0.5% → 최대 450만 원(부가세 별도). 전세 5억 원이면 0.3% → 최대 150만 원이에요."],
-  ["매매·계약", "자금조달계획서", "", "집을 살 때 '이 돈을 어디서 마련했는지' 적어 내는 서류예요. 규제지역은 금액과 상관없이 내야 하고, 증빙서류(통장·대출 서류 등)도 함께 내야 할 수 있어요.",
-    "10억 집: 예금 3억 + 주담대 4억 + 부모님 증여 1억 + 신용대출 2억 이렇게 나눠 적어요. 증여가 있으면 증여세 신고도 같이 챙겨야 해요."],
-  ["매매·계약", "공시가격", "", "정부가 매년 정해 발표하는 집의 가격이에요. 재산세·종부세·건강보험료 등을 계산하는 기준이 되고, 보통 실제 시세보다 낮아요.",
-    "시세 10억 아파트의 공시가격이 7억이라면, 재산세는 7억을 기준으로 계산해요. 부동산공시가격알리미에서 조회할 수 있어요."],
-  ["매매·계약", "KB시세", "", "KB국민은행이 매주 발표하는 아파트 시세예요. 실제 거래가 아니라 중개업소 의견 등을 모은 추정값이라 '통계값'이에요. 은행 대출 한도 계산에 많이 쓰여요.",
-    "KB시세 일반평균가가 9억이면, 실제로 9억 5천에 사더라도 은행은 보통 9억을 기준으로 LTV를 계산해요."],
-  ["매매·계약", "감정가", "", "감정평가사가 매긴 집의 가치예요. 시세 정보가 부족한 집의 대출, 경매 시작가, 재건축 권리 계산에 쓰여요.",
-    "KB시세가 없는 나홀로 아파트는 은행이 감정을 받아 감정가 6억을 기준으로 대출 한도를 정해요."],
-  ["매매·계약", "급매", "", "집주인이 빨리 팔아야 해서 시세보다 싸게 내놓은 매물이에요. 왜 급한지(대출 만기, 이사, 세금) 이유를 알아두면 협상에 도움이 돼요.",
-    "같은 단지 같은 평형이 보통 10억에 나오는데 9억 3천에 나왔다면 급매예요. 실거래가와 비교해 진짜 싼지 확인하세요."],
-  ["매매·계약", "무주택자 / 1주택자 / 다주택자", "", "가지고 있는 집의 수에 따라 나눠요. 대출 한도·세금·청약 자격이 모두 이 기준으로 달라져요. 보통 세대(함께 사는 가족) 전체로 세요.",
-    "나는 집이 없어도 같은 세대인 부모님이 집이 있으면 청약에서는 무주택 세대가 아니에요."],
-  ["매매·계약", "세대 / 세대주", "", "주민등록상 함께 사는 가족 단위가 세대예요. 세대주는 그 세대를 대표하는 사람이에요. 청약 1순위·대출·세금에서 자주 따져요.",
-    "부모님 집에 같이 살며 주소가 같으면 한 세대예요. 결혼하면서 주소를 옮기면 새 세대가 돼요."],
-  ["매매·계약", "일시적 2주택", "", "이사하느라 잠깐 집이 2채가 된 경우예요. 정해진 기간 안에 원래 집을 팔면 1주택자처럼 세금 혜택(비과세 등)을 받을 수 있어요.",
-    "A 집을 가진 채 B 집을 사서 이사했어요. 정해진 기간(보통 3년) 안에 A를 팔면 A의 양도세 비과세를 받을 수 있어요. 조건이 자주 바뀌니 세무사에게 확인하세요."],
-  ["매매·계약", "실거주", "", "그 집에 실제로 들어가 사는 거예요. 규제지역·토지거래허가구역·일부 청약은 실거주가 의무예요.",
-    "토지거래허가구역에서 사면 정해진 기간 안에 들어가 살아야 해서, 전세 낀 집(갭투자)은 사기 어려워요."],
-  ["매매·계약", "용적률 / 건폐율", "", "용적률은 땅 넓이 대비 건물 바닥면적을 모두 더한 비율(얼마나 높게)이고, 건폐율은 땅 대비 1층 바닥 비율(얼마나 빽빽하게)이에요.",
-    "땅 1,000㎡에 용적률 200%면 바닥면적 합계 2,000㎡까지 지을 수 있어요. 지금 용적률이 낮은 오래된 아파트일수록 재건축 때 더 많이 지을 여지가 있어요."],
-  ["매매·계약", "대지지분", "", "아파트 단지 땅 중에서 우리 집 몫의 넓이예요. 재건축할 때 대지지분이 클수록 유리해요.",
-    "같은 84㎡라도 저층 오래된 단지는 대지지분 60㎡, 고층 새 단지는 30㎡일 수 있어요."],
-  ["매매·계약", "평 / ㎡ 환산", "", "1평 ≈ 3.3058㎡예요. 요즘 공식 표기는 ㎡지만 시장에선 여전히 평을 많이 써요.",
-    "전용 84㎡ ÷ 3.3 ≈ 25평(전용). 흔히 '34평형'은 공급면적 기준(약 112㎡)이라 숫자가 달라요."],
-  ["매매·계약", "판상형 / 타워형 · 베이", "", "판상형은 일자로 길게 놓여 앞뒤로 창이 나서 통풍이 좋고, 타워형은 여러 방향으로 놓여 전망이 좋아요. '베이'는 앞쪽(보통 남향)에 나란히 있는 칸 수예요.",
-    "4베이 판상형 = 거실과 방 3개가 모두 남쪽 창을 향해 있어 햇빛이 잘 들어요."],
-  ["매매·계약", "대단지", "", "보통 1,000세대 이상 큰 단지예요. 관리비가 나뉘어 싸고 편의시설이 많으며, 거래가 잦아 시세 확인과 되팔기가 쉬운 편이에요.",
-    "300세대 단지는 한 달에 거래가 0~1건이라 시세가 들쭉날쭉하지만, 3,000세대 단지는 매달 여러 건이 있어 가격이 더 안정적으로 보여요."],
-  ["매매·계약", "입주권 / 분양권", "", "입주권은 재건축·재개발 조합원이 새 아파트에 들어갈 권리, 분양권은 청약으로 당첨돼 새 아파트에 들어갈 권리예요. 둘 다 아직 집이 아니라 '권리'예요.",
-    "분양가 6억 분양권을 웃돈(프리미엄) 1억 주고 사면 7억에 사는 셈이에요. 규제지역은 전매제한이 있어 사고팔기가 막힐 수 있어요."],
-
-  // 대출 더
-  ["대출", "고정금리 / 변동금리 / 혼합형", "", "고정금리는 약속한 기간 금리가 그대로, 변동금리는 시장 금리에 따라 보통 6개월마다 바뀌어요. 혼합형은 처음 5년 정도 고정 뒤 변동으로 바뀌어요.",
-    "3억을 변동 4%로 빌렸는데 금리가 5%로 오르면, 30년 원리금균등 기준 한 달 상환액이 약 143만 원 → 약 161만 원으로 늘어요."],
-  ["대출", "COFIX · 가산금리", "기준금리 + 가산금리", "대출 금리 = 기준이 되는 금리(COFIX·금융채 등) + 은행이 붙이는 가산금리 - 우대금리예요. COFIX는 은행들이 돈을 모으는 데 든 평균 비용이에요.",
-    "COFIX 3.0% + 가산금리 1.5% - 우대(급여이체 등) 0.3% = 실제 금리 4.2%."],
-  ["대출", "거치기간", "", "대출 초반에 원금은 안 갚고 이자만 내는 기간이에요. 그동안 부담은 적지만 나중에 갚을 돈이 커져요.",
-    "3억을 1년 거치 후 29년 상환이면 첫해는 이자만(4%면 월 100만 원), 그다음부터 원금까지 갚아 월 부담이 더 커져요."],
-  ["대출", "디딤돌대출", "정책 대출", "무주택 서민이 집을 살 때 정부(주택도시기금)가 낮은 금리로 빌려주는 대출이에요. 소득·집값·한도 조건이 있고 자주 바뀌어요.",
-    "시중 은행 주담대 4.5%보다 낮은 2~3%대 금리로 빌릴 수 있어요. 조건은 주택도시기금 누리집에서 꼭 최신 내용을 확인하세요."],
-  ["대출", "보금자리론", "", "한국주택금융공사(HF)가 주는 장기 고정금리 주담대예요. 30~50년 동안 금리가 안 바뀌어서 계획 세우기가 쉬워요.",
-    "4%로 3억을 40년 고정으로 빌리면 금리가 올라도 월 상환액(원리금균등 약 125만 원)이 그대로예요."],
-  ["대출", "신생아 특례대출", "", "최근 2년 안에 아이를 낳은 가구에 낮은 금리로 주는 정책 대출이에요. 집 살 때(구입)와 전세 둘 다 있어요. 소득·집값 조건이 있어요.",
-    "아이가 태어난 가구가 5억 집을 살 때 일반 주담대보다 1~3%p 낮은 금리를 받을 수 있어요. 조건은 바뀌니 기금 누리집에서 확인하세요."],
-  ["대출", "버팀목 전세대출", "", "무주택 서민의 전세 보증금을 정부 기금이 낮은 금리로 빌려주는 대출이에요.",
-    "보증금 2억 전셋집에서 1억 6천을 2%대로 빌리면 월 이자가 약 30만 원 안팎이에요. 은행 전세대출보다 싸요."],
-  ["대출", "전세자금대출 보증", "HUG · HF · SGI", "은행은 전세대출을 해 줄 때 보증기관의 보증서를 요구해요. 보증기관마다 한도와 조건이 달라요.",
-    "보증금 4억 전세에 '보증금의 80%까지'라면 3억 2천까지 대출 가능하지만, 소득·보유 주택에 따라 줄어들 수 있어요."],
-  ["대출", "중도금대출 / 잔금대출", "집단대출", "분양 아파트에서 중도금을 내기 위해 단지 전체가 함께 받는 대출이 중도금대출, 입주 때 그걸 갚으며 받는 주담대가 잔금대출이에요.",
-    "분양가 7억: 계약금 7천(내 돈) + 중도금 4억 2천(중도금대출) + 잔금 2억 1천. 입주 때 잔금대출로 중도금대출을 갚아요."],
-  ["대출", "대환대출", "대출 갈아타기", "지금 대출을 더 싼 금리의 다른 대출로 바꾸는 거예요. 앱으로 비교해 갈아탈 수 있어요. 중도상환수수료와 새 대출 규제(DSR)를 같이 따져야 해요.",
-    "3억을 5%에서 4%로 갈아타면 1년 이자가 약 300만 원 줄어요. 중도상환수수료가 100만 원이면 그래도 이득이에요."],
-  ["대출", "금리인하요구권", "", "취직·승진·연봉 인상 등으로 신용이 좋아지면 은행에 금리를 내려 달라고 요구할 수 있는 권리예요.",
-    "연봉이 5천 → 7천으로 올랐다면 앱에서 신청해 볼 수 있어요. 0.1~0.5%p만 내려가도 3억 대출이면 1년에 30~150만 원 아껴요."],
-  ["대출", "신용대출", "", "담보 없이 소득과 신용으로 빌리는 대출이에요. 금리가 높고, DSR 계산에 들어가서 주담대 한도를 줄여요.",
-    "연봉 6천만 원인데 신용대출 5천만 원이 있으면 그 원리금이 DSR에 잡혀 주담대 한도가 수천만 원 줄 수 있어요."],
-
-  // 세금 더
-  ["세금", "1세대 1주택 비과세", "양도세 비과세", "한 세대가 집 1채만 2년 이상 갖고 있다가 팔면, 판 값 12억 원까지는 양도세를 안 내요. 규제지역에서 샀으면 2년 이상 살아야 해요.",
-    "5억에 사서 10억에 팔면 차익 5억이지만, 2년 보유(필요하면 거주) 조건을 채운 1주택자는 양도세가 0원이에요."],
-  ["세금", "장기보유특별공제", "장특공", "집을 오래 가질수록 양도 차익에서 일정 비율을 빼 줘서 세금을 줄여 줘요. 1주택자는 보유·거주 기간에 따라 최대 80%까지예요.",
-    "15억에 판 1주택자(10년 보유·10년 거주)는 12억 넘는 부분의 차익에서 80%를 빼고 남은 금액에만 세금을 매겨요."],
-  ["세금", "다주택자 양도세 중과", "", "규제지역에서 2채 이상 가진 사람이 집을 팔면 기본 세율에 20~30%p를 더 붙이는 제도예요. 한동안 유예돼 왔고 정책에 따라 바뀌어요.",
-    "차익 2억에 기본세율 38%가 적용될 때, 2주택 중과 +20%p면 58%가 돼 세금이 크게 늘어요."],
-  ["세금", "증여세", "", "가족 등에게 돈이나 집을 공짜로 받으면 내는 세금이에요. 10년 동안 일정 금액까지는 공제돼요.",
-    "성인 자녀가 부모님께 10년간 5천만 원까지는 증여세가 없어요. 결혼·출산 때는 1억 원을 더 공제받을 수 있어요(조건 있음). 1억 5천을 받으면 공제 뒤 남은 금액에 세금이 붙어요."],
-  ["세금", "생애최초 취득세 감면", "", "평생 처음 집을 사는 사람은 취득세를 일정 금액까지 깎아 줘요. 집값 상한과 감면 한도가 있어요.",
-    "6억 아파트 취득세 1%(600만 원)에서 최대 200만 원을 깎으면 약 400만 원만 내요. 출산 가구 등은 더 깎아 주기도 해요."],
-  ["세금", "공정시장가액비율", "", "공시가격에서 세금 매길 몫을 정하는 비율이에요. 재산세·종부세 계산 때 공시가격 × 이 비율 = 세금 기준 금액(과세표준)이에요.",
-    "공시가격 6억 × 재산세 비율 60% = 3억 6천만 원에 세율을 곱해요. 1주택자는 이 비율을 더 낮춰 주기도 해요."],
-  ["세금", "지방교육세 · 농어촌특별세", "부가세금", "취득세·재산세에 따라붙는 세금이에요. 그래서 실제로 내는 돈은 '취득세율'보다 조금 더 많아요.",
-    "6억 아파트(85㎡ 이하) 취득세 1% 600만 원 + 지방교육세 0.1% 60만 원 = 약 660만 원이에요."],
-  ["세금", "인지세", "", "부동산 계약서 같은 서류를 만들 때 내는 작은 세금이에요. 금액에 따라 정해져 있어요.",
-    "1억 초과 ~ 10억 이하 매매 계약서는 15만 원, 10억 초과는 35만 원이에요. 보통 사는 사람과 파는 사람이 반씩 내요."],
-
-  // 청약 더
-  ["청약", "주택청약종합저축", "청약통장", "청약을 하려면 꼭 있어야 하는 통장이에요. 가입 기간과 납입 횟수·금액이 1순위와 가점에 쓰여요. 월 최대 25만 원까지 납입 인정돼요.",
-    "만 19세에 가입해 매달 10만 원씩 넣으면, 서른 살쯤엔 가입 기간 점수(최대 17점)를 꽤 쌓을 수 있어요."],
-  ["청약", "가점 84점 구성", "", "가점제 만점은 84점이에요. 무주택 기간 32점 + 부양가족 수 35점 + 청약통장 가입 기간 17점.",
-    "무주택 10년(22점) + 부양가족 3명(20점) + 통장 15년(17점) = 59점. 서울 인기 단지 당첨선은 60~70점대인 경우가 많아요."],
-  ["청약", "신혼부부 특별공급", "", "결혼 7년 이내 무주택 신혼부부에게 따로 배정하는 물량이에요. 소득 기준이 있고, 자녀 수 등으로 순서를 정해요.",
-    "결혼 3년차 맞벌이 부부가 소득 기준 안에 들면 일반 청약 경쟁 없이 신혼 특공 물량에서 경쟁해요."],
-  ["청약", "생애최초 특별공급", "", "세대 전체가 한 번도 집을 가진 적 없는 사람에게 주는 물량이에요. 소득 기준, 5년 이상 소득세 납부 등 조건이 있어요. 대개 추첨이에요.",
-    "가점이 낮은 1인 가구 직장인도 조건만 맞으면 생애최초 특공 추첨으로 당첨될 수 있어요."],
-  ["청약", "신생아 · 다자녀 · 노부모 특공", "", "출산 가구, 자녀가 많은 가구, 65세 이상 부모를 3년 이상 모신 가구에게 따로 주는 물량이에요.",
-    "미성년 자녀 2명 이상이면 다자녀 특공에 넣을 수 있어요(기준은 단지 공고문 확인)."],
-  ["청약", "예비당첨자", "", "당첨자가 계약을 안 하거나 부적격이면 그 자리를 받을 순서가 있는 사람이에요.",
-    "예비 15번을 받았는데 당첨자 20명이 계약을 포기하면 내 차례까지 올 수 있어요."],
-  ["청약", "부적격 당첨", "", "당첨됐지만 자격(무주택·소득·가점 등)이 틀린 것으로 확인되면 취소되고, 일정 기간 다른 청약도 못 해요.",
-    "부양가족을 잘못 세서 가점을 5점 높게 적으면 당첨 후 부적격 처리되고 최대 1년간 청약이 제한돼요. 가점은 꼼꼼히 계산하세요."],
-  ["청약", "재당첨 제한", "", "한 번 당첨되면 일정 기간 다른 청약에 당첨될 수 없는 제도예요. 규제지역·분양가상한제 단지일수록 길어요.",
-    "규제지역 단지에 당첨되면 최대 10년 동안 다른 청약 당첨이 제한될 수 있어요."],
-  ["청약", "실거주 의무", "", "분양가상한제 단지 등에 당첨되면 일정 기간 직접 살아야 하는 의무예요.",
-    "실거주 의무 2년 단지에 당첨되면 입주 뒤 2년 동안 전세를 놓을 수 없어요. 그래서 전세를 받아 잔금을 치르는 계획은 안 돼요."],
-  ["청약", "입주자모집공고", "공고문", "분양 조건이 모두 적힌 공식 문서예요. 분양가, 자격, 일정, 전매·거주 의무, 계약금 비율 등이 들어 있어요.",
-    "청약 전에 공고문에서 '계약금 20%'인지 '10%'인지 확인하세요. 8억 아파트면 1억 6천과 8천은 큰 차이예요."],
-  ["청약", "발코니 확장 · 옵션", "", "분양가와 별도로 내는 추가 비용이에요. 발코니 확장, 시스템 에어컨, 붙박이장 등이 있어요.",
-    "분양가 7억 + 발코니 확장 1,500만 원 + 에어컨 600만 원 = 실제로 내는 돈은 약 7억 2천만 원이에요."],
-  ["청약", "분양가 vs 주변 시세", "안전마진", "새 아파트 분양가가 주변 비슷한 아파트 시세보다 낮으면 그 차이를 흔히 '안전마진'이라고 불러요. 당첨되면 이익일 가능성이 크다는 뜻이에요.",
-    "분양가 8억인데 주변 같은 평형 새 아파트가 11억이면 약 3억 차이예요. 그래서 경쟁률이 높아져요."],
-
-  // 정비사업
-  ["정비사업", "재건축진단", "안전진단", "재건축을 해도 되는지 건물 상태를 검사하는 절차예요. 2025년부터 이름이 '재건축진단'으로 바뀌고 사업 도중에 받을 수도 있게 됐어요.",
-    "지은 지 30년 넘은 아파트가 진단을 통과해야 재건축 사업이 본격적으로 진행돼요."],
-  ["정비사업", "조합 / 조합원", "", "재건축·재개발을 하려고 집주인들이 모여 만든 단체가 조합이고, 그 집주인들이 조합원이에요. 조합원은 새 아파트를 일반 분양보다 먼저, 보통 더 싸게 받아요.",
-    "조합원 분양가 6억, 일반 분양가 9억이라면 조합원은 같은 집을 3억 싸게 받는 셈이에요(대신 분담금과 오랜 기간을 감수해요)."],
-  ["정비사업", "권리가액 · 비례율", "", "권리가액은 내 헌 집의 가치(감정가 × 비례율)예요. 비례율은 사업이 얼마나 남는지 보여 주는 비율로, 100%보다 높으면 사업성이 좋아요.",
-    "감정가 5억 × 비례율 110% = 권리가액 5억 5천만 원. 새 집 조합원 분양가가 8억이면 2억 5천을 더 내야 해요."],
-  ["정비사업", "분담금", "추가분담금", "새 아파트를 받기 위해 조합원이 더 내야 하는 돈이에요. 공사비가 오르면 분담금도 늘어요.",
-    "권리가액 5억 5천, 조합원 분양가 8억이면 분담금 2억 5천. 공사비가 10% 오르면 분담금이 수천만 원 더 늘 수 있어요."],
-  ["정비사업", "관리처분인가", "", "누가 어떤 집을 받고 얼마를 내는지 확정하는 단계예요. 이 인가가 나면 이주·철거가 시작돼요.",
-    "관리처분인가 뒤에 집을 사면 '입주권'을 사는 거라, 조건에 따라 조합원 자격을 못 받을 수도 있어요. 꼭 확인하세요."],
-  ["정비사업", "이주비", "", "철거하는 동안 다른 곳에 살 수 있게 조합원에게 빌려주는 돈이에요. 보통 대출이에요.",
-    "감정가 6억 집에 이주비 LTV 40%면 2억 4천을 빌려 그 돈으로 전세를 구해요."],
-  ["정비사업", "재건축초과이익환수제", "재초환", "재건축으로 집값이 많이 오르면, 정해진 금액을 넘는 이익의 일부를 국가가 부담금으로 걷는 제도예요.",
-    "조합원 1인당 초과이익이 8천만 원 이하면 면제, 그보다 크면 구간별로 부담금이 커져요."],
-  ["정비사업", "리모델링", "", "건물을 허물지 않고 뼈대를 살린 채 넓히거나 층을 올리는 방식이에요. 재건축보다 기간이 짧지만 늘릴 수 있는 세대수가 적어요.",
-    "15년 이상 된 아파트가 리모델링으로 세대수를 15% 늘려 일반 분양해 비용 일부를 충당해요."],
-  ["정비사업", "신속통합기획", "신통기획", "서울시가 재개발·재건축 계획을 처음부터 같이 짜 줘서 절차를 줄여 주는 제도예요.",
-    "보통 5년 걸리던 정비구역 지정을 2년 정도로 줄이는 걸 목표로 해요."],
-  ["정비사업", "모아타운", "", "서울의 낡은 빌라·단독주택 지역을 작은 블록 단위로 묶어 함께 새로 짓는 방식이에요. 대규모 재개발이 어려운 곳에 쓰여요.",
-    "10만㎡ 이하 동네를 묶어 여러 개의 작은 아파트 단지로 다시 지어요."],
-
-  // 임대차 더
-  ["임대차", "반전세", "보증부 월세", "보증금을 꽤 많이 내고 월세도 조금 내는 방식이에요.",
-    "전세 4억 대신 보증금 2억 + 월세 80만 원처럼 계약해요(전환율 4.8% 기준: 2억 × 4.8% ÷ 12 = 80만 원)."],
-  ["임대차", "전세사기 체크리스트", "", "전세 계약 전에 꼭 확인할 것들이에요: 등기부등본(빚, 진짜 주인), 전세가율, 집주인 세금 체납, 보증보험 가입 가능 여부.",
-    "매매 시세 3억 빌라에 근저당 1억 + 내 보증금 2억 5천 = 3억 5천이면 집값보다 커서 매우 위험해요."],
-  ["임대차", "최우선변제", "소액임차인", "보증금이 적은 세입자는 집이 경매로 넘어가도 일정 금액을 가장 먼저 돌려받을 수 있어요. 지역별 기준이 있어요.",
-    "서울에서 보증금이 기준 금액 이하인 소액 세입자는 일정 한도(수천만 원)까지 다른 빚보다 먼저 받아요. 기준은 주택임대차보호법 시행령에서 확인하세요."],
-  ["임대차", "임차권등기명령", "", "계약이 끝났는데 보증금을 못 받았을 때, 이사를 가도 내 권리(대항력)가 유지되도록 법원에 신청하는 제도예요.",
-    "보증금 3억을 못 받은 채 새 직장 때문에 이사해야 한다면, 임차권등기를 먼저 마치고 이사해야 순서를 지킬 수 있어요."],
-  ["임대차", "묵시적 갱신", "", "계약 끝나기 6개월~2개월 전까지 집주인과 세입자 모두 아무 말도 안 하면 같은 조건으로 2년 자동 연장돼요.",
-    "묵시적 갱신 중에는 세입자는 언제든 나간다고 알릴 수 있고, 3개월 뒤 계약이 끝나요."],
-  ["임대차", "전월세 신고제", "임대차 신고", "보증금 6천만 원 초과 또는 월세 30만 원 초과 계약은 30일 안에 신고해야 해요. 신고하면 확정일자도 자동으로 받아요.",
-    "보증금 1억 + 월세 50만 원 계약을 했다면 주민센터나 온라인으로 30일 안에 신고하세요."],
-  ["임대차", "역전세", "", "전세 시세가 2년 전보다 떨어져서, 집주인이 새 세입자에게 받은 보증금으로 기존 보증금을 다 못 돌려주는 상황이에요.",
-    "2년 전 전세 5억 → 지금 시세 4억이면 집주인은 1억을 따로 마련해야 해요. 못 하면 보증금 반환이 늦어질 수 있어요."],
-
-  // 시장 더
-  ["시장", "매매가격지수", "", "어느 시점을 100으로 놓고 집값이 얼마나 오르내렸는지 보여 주는 통계값이에요. 한국부동산원·KB가 발표해요.",
-    "2022년 1월 = 100인데 지금 110이면 그때보다 약 10% 올랐다는 뜻이에요. '정권별 집값' 화면이 이 지수를 써요."],
-  ["시장", "거래량", "", "일정 기간 실제로 팔린 집의 수예요. 집값보다 먼저 움직이는 경우가 많아서 시장 분위기를 보는 신호로 써요.",
-    "서울 아파트 월 거래가 3천 건 → 8천 건으로 늘면 사려는 사람이 많아졌다는 신호예요. 신고 기한(30일) 때문에 최근 달은 늦게 채워져요."],
-  ["시장", "매수우위지수", "매수심리", "중개업소에 '사려는 사람이 많은지 팔려는 사람이 많은지' 물어 만든 지수예요. 100보다 크면 사려는 사람이 더 많아요.",
-    "매수우위지수 120이면 매수자가 우위, 60이면 매도자가 많아 가격이 약해질 가능성이 있어요."],
-  ["시장", "PIR", "소득 대비 집값", "집값이 가구 연소득의 몇 배인지예요. 숫자가 클수록 월급만 모아 집 사기가 어렵다는 뜻이에요.",
-    "집값 10억 ÷ 연소득 8천만 원 = PIR 12.5. 한 푼도 안 쓰고 12.5년 모아야 산다는 뜻이에요."],
-  ["시장", "주택구입부담지수", "K-HAI", "중간 소득 가구가 중간 가격 집을 대출받아 살 때 소득의 몇 %를 원리금으로 내는지 보여 주는 지수예요. 100이면 소득의 약 25%를 써요.",
-    "서울 지수가 150이면 소득의 약 37%를 대출 원리금으로 내야 한다는 뜻이라 부담이 크다는 신호예요."],
-  ["시장", "입주 물량", "", "그해 새로 완공돼 사람들이 들어가는 아파트 수예요. 많으면 전세가가 먼저 약해지고, 적으면 전세가가 오르기 쉬워요.",
-    "어느 구에 한 해 1만 세대가 한꺼번에 입주하면 집주인들이 세입자를 구하느라 전세가가 내려가는 경우가 많아요."],
-  ["시장", "인허가 · 착공 · 준공", "", "집이 지어지는 단계예요. 인허가(지어도 된다는 허락) → 착공(공사 시작) → 준공(완공). 아파트는 착공에서 준공까지 보통 2.5~3년 걸려요.",
-    "올해 착공이 크게 줄면 3년쯤 뒤 입주 물량이 줄 가능성이 커요."],
-  ["시장", "투기과열지구 · 조정대상지역", "", "정부가 집값이 많이 오르는 곳에 지정하는 규제 지역이에요. 지정되면 대출(LTV)이 줄고, 세금·청약·전매 규제가 강해져요.",
-    "같은 10억 아파트라도 비규제지역 LTV 70%(7억) → 규제지역 40%(4억)로 대출이 크게 줄어요."],
-  ["시장", "공급 대책 · 수요 대책", "", "정부 부동산 정책은 크게 두 가지예요. 공급 대책은 집을 더 짓는 것(신도시·정비사업), 수요 대책은 대출·세금으로 사는 사람을 조절하는 것이에요.",
-    "대출 한도를 6억으로 묶는 건 수요 대책, 수도권에 수십만 호를 짓겠다는 건 공급 대책이에요. 공급은 효과가 몇 년 뒤에 나타나요."],
-  ["시장", "신도시 (1기·2기·3기)", "", "정부가 계획해 한꺼번에 만든 새 도시예요. 1기(분당·일산 등, 1990년대 초), 2기(판교·동탄·광교 등, 2000년대), 3기(왕숙·교산·창릉 등, 2020년대 이후).",
-    "1기 신도시는 1989년 발표 뒤 1991년부터 입주해 집값 안정에 큰 역할을 했다는 평가가 많아요."],
-  ["시장", "GTX", "수도권광역급행철도", "수도권 외곽과 서울 중심을 빠르게 잇는 지하 깊은 급행철도예요. 노선 발표·착공·개통 때마다 주변 집값이 주목받아요.",
-    "GTX-A 개통으로 동탄 → 수서가 약 20분대로 줄었어요. 역에서 걸어갈 수 있는 단지일수록 영향이 커요."],
-  ["시장", "역세권 · 학군", "", "역세권은 지하철역 가까운 곳(보통 걸어서 10분 안쪽), 학군은 좋은 학교·학원가 근처를 말해요. 둘 다 집값과 전세 수요에 큰 영향을 줘요.",
-    "단지 상세 화면의 '가까운 역·학교'에서 걸어서 몇 분인지 볼 수 있어요(직선거리 어림)."],
-  ["시장", "구축 · 준신축 · 신축", "", "흔히 지은 지 5년 이내를 신축, 5~10년을 준신축, 그보다 오래된 걸 구축이라고 불러요. 정해진 법적 기준은 없어요.",
-    "같은 동네라도 신축이 구축보다 수억 비싼 경우가 많아요. 대신 구축은 재건축 기대감이 붙기도 해요."],
-  ["시장", "영끌 · 패닉바잉", "", "영끌은 '영혼까지 끌어모아' 대출·가족 돈 등을 다 동원해 집을 사는 것, 패닉바잉은 집값이 더 오를까 봐 불안해서 서둘러 사는 것을 말해요.",
-    "소득의 50% 넘게 원리금으로 나가는 대출로 집을 사면 금리가 조금만 올라도 생활이 빠듯해져요. DSR 40%가 그래서 있어요."],
-];
-// 초·중학생도 알 수 있는 한 줄 비유 ('쉽게 말하면')
-const TERM_KID = {
-  "LTV": "집값 중에 은행이 빌려주는 몫이에요. 10만 원짜리 게임기를 살 때 '4만 원까지만 빌려줄게, 6만 원은 네 돈으로 내' 하는 것과 같아요.",
-  "DTI": "용돈에 비해 갚을 돈이 너무 많지 않은지 보는 거예요. 한 달 용돈 1만 원인데 매달 갚을 돈이 4천 원을 넘으면 안 된다는 규칙 같아요.",
-  "DSR": "DTI보다 더 꼼꼼한 버전이에요. 집 대출뿐 아니라 친구한테 빌린 돈, 할부까지 전부 더해서 용돈의 40%를 넘으면 더는 못 빌려요.",
-  "스트레스 DSR": "'나중에 이자가 오르면 어떡하지?'를 미리 걱정해서, 이자를 일부러 더 높게 잡고 계산하는 거예요. 그래서 빌릴 수 있는 돈이 줄어요.",
-  "원리금균등 / 원금균등": "빌린 돈을 갚는 두 가지 방법이에요. 원리금균등은 매달 똑같은 금액을, 원금균등은 처음엔 많이 내고 갈수록 적게 내요.",
-  "주담대": "집을 맡겨 두고(담보) 은행에서 빌리는 돈이에요. 못 갚으면 은행이 그 집을 가져갈 수 있어요.",
-  "중도상환수수료": "약속보다 일찍 돈을 갚으면 내는 벌금 같은 거예요. 은행은 이자를 받기로 계획했는데 그게 줄어드니까요.",
-  "취득세": "집을 '샀을 때' 한 번 내는 세금이에요. 비싼 물건을 사면 내는 입장료 같은 거예요.",
-  "재산세": "집을 '가지고 있는' 동안 매년 내는 세금이에요. 동네 길·공원 만드는 데 쓰여요.",
-  "종합부동산세": "아주 비싼 집이나 집을 많이 가진 사람이 재산세에 더해 한 번 더 내는 세금이에요.",
-  "양도소득세": "집을 팔아서 번 돈(산 값보다 더 받은 돈)에 내는 세금이에요. 5만 원에 산 카드를 8만 원에 팔면 3만 원 번 것에 세금을 내는 셈이에요.",
-  "청약 가점제": "새 아파트를 점수 순서로 나눠 주는 방법이에요. 집 없이 오래 기다렸고, 가족이 많고, 저금을 오래 한 사람이 점수가 높아요.",
-  "추첨제": "점수 대신 제비뽑기로 새 아파트 주인을 뽑는 방법이에요. 점수가 낮은 젊은 사람도 운이 좋으면 당첨돼요.",
-  "특별공급": "신혼부부, 아이 많은 집, 처음 집 사는 사람처럼 도움이 필요한 사람에게 따로 떼어 둔 자리예요. 급식 줄에서 따로 서는 줄 같은 거예요.",
-  "1순위": "청약에서 맨 앞줄에 설 수 있는 자격이에요. 청약통장을 오래 넣었고 조건을 채우면 1순위가 돼요.",
-  "무순위 청약": "당첨된 사람이 포기해서 남은 집을 다시 나눠 주는 거예요. '줍줍'이라고도 불러요.",
-  "분양가상한제": "새 아파트 값을 너무 비싸게 못 받도록 정부가 정한 '최고 가격'이에요.",
-  "전매제한": "새 아파트에 당첨된 뒤 일정 기간 동안 다른 사람에게 팔지 못하게 막는 규칙이에요. 사자마자 비싸게 되파는 걸 막으려고요.",
-  "실거래가": "실제로 사고판 진짜 가격이에요. 나라에 신고된 영수증 같은 숫자예요.",
-  "호가": "파는 사람이 '이 값에 팔고 싶어요' 하고 부르는 가격이에요. 아직 팔린 값은 아니에요.",
-  "신고가": "그 아파트 같은 크기가 지금까지 팔린 값 중 가장 비싼 기록이에요. 달리기 신기록 같은 거예요.",
-  "해제 거래": "사고팔기로 했다가 취소된 거래예요. 신고는 됐지만 없던 일이 된 거예요.",
-  "전세가율": "집값에 비해 전세 보증금이 몇 %인지예요. 10억 집 전세가 6억이면 60%예요.",
-  "전세갭 / 갭투자": "집값과 전세금의 차이(갭)만 내 돈으로 내고 집을 사는 방법이에요. 10억 집에 6억 전세 세입자가 있으면 4억만 있으면 살 수 있어요.",
-  "깡통전세": "전세금이 집값과 비슷하거나 더 커서, 집을 팔아도 보증금을 다 못 돌려받을 수 있는 위험한 전세예요. 속이 빈 깡통처럼요.",
-  "전용면적 / 공급면적": "전용면적은 우리 집 문 안쪽 넓이, 공급면적은 거기에 복도·계단처럼 함께 쓰는 공간을 더한 넓이예요.",
-  "규제지역": "집값이 너무 오르는 동네에 정부가 '여기는 조심!' 표시를 붙인 곳이에요. 대출이 줄고 규칙이 엄격해져요.",
-  "토지거래허가구역": "그 동네에서 집을 사려면 먼저 구청 허락을 받아야 하는 곳이에요. 그리고 산 사람이 직접 살아야 해요.",
-  "미분양 / 준공 후 미분양": "새로 지은 아파트 중에 팔리지 않고 남은 집이에요. 다 지었는데도 남았으면 '준공 후 미분양'이에요.",
-  "재건축 / 재개발": "재건축은 낡은 아파트를 부수고 새로 짓는 것, 재개발은 낡은 동네 전체를 길까지 새로 만드는 거예요.",
-  "계약갱신청구권": "전세나 월세로 사는 사람이 '2년 더 살게요' 하고 한 번 요구할 수 있는 권리예요.",
-  "전월세 상한 5%": "계약을 연장할 때 집주인이 보증금이나 월세를 5%까지만 올릴 수 있다는 규칙이에요. 1억이면 최대 500만 원까지만요.",
-  "전월세 전환율": "전세금 일부를 월세로 바꿀 때 쓰는 '환율' 같은 거예요.",
-  "확정일자 · 전입신고": "'저 여기 이사 왔어요' 하고 나라에 알리는 거예요. 그래야 나중에 문제가 생겨도 보증금을 지킬 수 있어요.",
-  "전세보증보험": "집주인이 전세금을 못 돌려줄 때 대신 돌려주는 보험이에요. 휴대폰 파손 보험처럼 미리 조금 내 두는 거예요.",
-  "등기부등본": "집의 '신분증' 같은 서류예요. 주인이 누구인지, 빚이 있는지 다 적혀 있어요.",
-  "근저당 / 채권최고액": "집에 붙은 '빚 딱지'예요. 은행이 '이 집에서 이만큼은 우리가 먼저 받아 갈 거야' 하고 적어 둔 거예요.",
-  "가계약금": "'이 집 내가 찜!' 하고 먼저 보내는 작은 돈이에요.",
-  "계약금 · 중도금 · 잔금": "집값을 세 번에 나눠 내는 거예요. 처음 조금(계약금), 중간에 조금(중도금), 마지막에 나머지(잔금).",
-  "배액배상": "약속을 깨는 벌칙이에요. 산 사람이 깨면 계약금을 잃고, 판 사람이 깨면 받은 계약금의 2배를 돌려줘야 해요.",
-  "소유권이전등기": "집 신분증(등기부)에 주인 이름을 내 이름으로 바꾸는 거예요. 이걸 해야 진짜 내 집이 돼요.",
-  "중개보수": "집을 소개해 준 부동산(공인중개사)에 내는 수고비예요. 흔히 '복비'라고 해요.",
-  "자금조달계획서": "'이 집 살 돈을 어디서 구했는지' 적어서 내는 숙제예요.",
-  "공시가격": "나라가 매년 정해 주는 집 가격표예요. 세금 계산할 때 이 가격을 써요. 보통 실제 값보다 낮아요.",
-  "KB시세": "은행(KB국민은행)이 '이 아파트는 대략 이 정도 값이야' 하고 매주 알려 주는 가격이에요.",
-  "감정가": "전문가(감정평가사)가 직접 보고 '이 집은 이만큼의 가치가 있어요' 하고 매긴 가격이에요.",
-  "급매": "주인이 급해서 평소보다 싸게 내놓은 집이에요. 세일 상품 같은 거예요.",
-  "무주택자 / 1주택자 / 다주택자": "집이 없는 사람, 1채 있는 사람, 2채 이상 있는 사람이에요. 몇 채냐에 따라 규칙이 달라져요.",
-  "세대 / 세대주": "주민등록에 같이 올라 있는 가족이 한 세대, 그 대표가 세대주예요.",
-  "일시적 2주택": "이사하느라 잠깐 집이 2채가 된 거예요. 정해진 기간 안에 원래 집을 팔면 봐줘요.",
-  "실거주": "그 집에 진짜로 들어가서 사는 거예요.",
-  "용적률 / 건폐율": "건폐율은 땅 위에 건물을 얼마나 넓게 세우는지, 용적률은 얼마나 높이(층층이) 쌓는지예요. 레고판에 블록을 얼마나 넓게, 얼마나 높이 쌓느냐와 같아요.",
-  "대지지분": "아파트가 서 있는 땅을 나눴을 때 우리 집 몫의 땅이에요. 피자를 나눴을 때 내 조각 크기 같은 거예요.",
-  "평 / ㎡ 환산": "1평은 약 3.3㎡예요. 교실 하나가 대략 20평(약 66㎡)쯤이에요.",
-  "판상형 / 타워형 · 베이": "판상형은 일자로 쭉 서서 앞뒤로 바람이 잘 통하고, 타워형은 탑처럼 서서 경치가 좋아요. 베이는 햇빛 드는 쪽에 나란히 있는 방 개수예요.",
-  "대단지": "집이 1,000채 넘게 모인 큰 아파트 단지예요. 놀이터·편의시설이 많고 사고팔기도 쉬워요.",
-  "입주권 / 분양권": "아직 다 지어지지 않은 새 아파트에 '나중에 들어갈 수 있는 표'예요. 놀이공원 입장권처럼 집 자체는 아니에요.",
-  "고정금리 / 변동금리 / 혼합형": "고정금리는 이자가 처음 약속대로 그대로, 변동금리는 세상 이자가 바뀌면 같이 바뀌어요. 혼합형은 처음 몇 년만 고정이에요.",
-  "COFIX · 가산금리": "대출 이자 = 기본 이자(COFIX 등) + 은행이 더 붙이는 이자(가산금리)예요. 기본 가격에 배달비가 붙는 것과 비슷해요.",
-  "거치기간": "처음 얼마 동안은 빌린 돈은 안 갚고 이자만 내는 기간이에요. 나중에 몰아서 갚아야 해서 뒤가 힘들어요.",
-  "디딤돌대출": "집 없는 사람이 처음 집 살 때 나라가 싼 이자로 빌려주는 대출이에요. 집 사기의 '디딤돌'이 되라는 뜻이에요.",
-  "보금자리론": "아주 오랫동안(30~50년) 이자가 바뀌지 않게 약속해 주는 집 대출이에요.",
-  "신생아 특례대출": "아기가 태어난 가족에게 나라가 특별히 싼 이자로 빌려주는 대출이에요.",
-  "버팀목 전세대출": "집 없는 사람이 전세 보증금을 낼 때 나라가 싼 이자로 빌려주는 대출이에요.",
-  "전세자금대출 보증": "은행이 전세 대출을 해 줄 때 '이 사람 대신 책임질게요' 하고 보증해 주는 기관의 약속이에요.",
-  "중도금대출 / 잔금대출": "새 아파트 값을 중간에 낼 때 빌리는 게 중도금대출, 이사 들어갈 때 마지막 값을 내려고 빌리는 게 잔금대출이에요.",
-  "대환대출": "이자가 비싼 대출을 이자가 싼 대출로 바꾸는 거예요. 비싼 요금제를 싼 요금제로 바꾸는 것과 같아요.",
-  "금리인하요구권": "월급이 오르거나 신용이 좋아지면 '이자 좀 깎아 주세요' 하고 은행에 말할 수 있는 권리예요.",
-  "신용대출": "집을 맡기지 않고 '이 사람은 믿을 만해' 하는 신용만으로 빌리는 돈이에요. 그래서 이자가 더 비싸요.",
-  "1세대 1주택 비과세": "집 한 채만 가진 가족이 오래 갖고 있다가 팔면, 번 돈에 세금을 안 내도 되게 봐주는 규칙이에요.",
-  "장기보유특별공제": "집을 오래 가지고 살수록 팔 때 세금을 깎아 주는 할인 쿠폰 같은 거예요.",
-  "다주택자 양도세 중과": "집을 여러 채 가진 사람이 팔 때 세금을 더 많이 내게 하는 규칙이에요.",
-  "증여세": "부모님 같은 가족에게 돈이나 집을 공짜로 받았을 때 내는 세금이에요. 일정 금액까지는 안 내요.",
-  "생애최초 취득세 감면": "태어나서 처음 집을 사는 사람에게 집 살 때 내는 세금을 깎아 주는 거예요.",
-  "공정시장가액비율": "세금을 매길 때 집 가격표(공시가격) 중 몇 %만 계산에 넣을지 정한 비율이에요.",
-  "지방교육세 · 농어촌특별세": "취득세나 재산세에 따라붙는 작은 세금이에요. 학교·농촌을 돕는 데 쓰여요.",
-  "인지세": "집 계약서를 쓸 때 붙이는 작은 세금이에요. 서류에 붙이는 '수입인지' 값이에요.",
-  "주택청약종합저축": "새 아파트 추첨에 참가하려면 꼭 있어야 하는 저금통장이에요. 오래 넣을수록 유리해요.",
-  "가점 84점 구성": "청약 점수 만점은 84점이에요. 집 없이 기다린 기간 + 가족 수 + 저금한 기간으로 점수를 매겨요.",
-  "신혼부부 특별공급": "결혼한 지 7년이 안 된 집 없는 부부에게 따로 떼어 둔 새 아파트예요.",
-  "생애최초 특별공급": "가족 모두 한 번도 집을 가진 적이 없는 사람에게 따로 주는 새 아파트예요. 주로 추첨이에요.",
-  "신생아 · 다자녀 · 노부모 특공": "아기가 태어난 집, 아이가 많은 집, 할머니·할아버지를 모시는 집에 따로 주는 새 아파트예요.",
-  "예비당첨자": "당첨자가 포기하면 그 자리를 받을 수 있는 대기 번호예요. 식당 대기표 같은 거예요.",
-  "부적격 당첨": "당첨됐지만 알고 보니 자격이 안 돼서 취소되는 거예요. 점수를 잘못 적으면 생겨요.",
-  "재당첨 제한": "한 번 당첨되면 한동안 다른 청약에는 당첨될 수 없는 규칙이에요. 다른 사람에게도 기회를 주려고요.",
-  "실거주 의무": "새 아파트에 당첨되면 정해진 기간 동안 직접 들어가 살아야 하는 약속이에요.",
-  "입주자모집공고": "새 아파트 청약의 '안내문'이에요. 가격, 자격, 날짜가 다 적혀 있어요.",
-  "발코니 확장 · 옵션": "새 아파트 값과 별도로 돈을 더 내고 고르는 추가 선택 사항이에요. 햄버거 세트에 치즈를 추가하는 것과 같아요.",
-  "분양가 vs 주변 시세": "새 아파트 값이 주변 비슷한 아파트보다 싸면 그 차이만큼 이득일 가능성이 커요.",
-  "재건축진단": "낡은 아파트가 정말 새로 지어야 할 만큼 낡았는지 건강검진을 받는 거예요.",
-  "조합 / 조합원": "재건축·재개발을 하려고 집주인들이 모여 만든 모임이 조합, 그 회원이 조합원이에요.",
-  "권리가액 · 비례율": "권리가액은 내 헌 집이 새 아파트를 받을 때 쳐주는 값이에요. 비례율이 100%보다 높으면 더 쳐줘요.",
-  "분담금": "새 아파트를 받으려고 조합원이 더 내야 하는 돈이에요. 헌 집 값만으로 모자라는 부분이에요.",
-  "관리처분인가": "누가 어떤 새 집을 받고 얼마를 낼지 최종 확정하는 단계예요. 이게 끝나면 이사 나가고 철거해요.",
-  "이주비": "아파트를 새로 짓는 동안 다른 곳에 살 수 있게 빌려주는 돈이에요.",
-  "재건축초과이익환수제": "재건축으로 너무 많이 번 돈의 일부를 나라에 내게 하는 제도예요.",
-  "리모델링": "건물을 다 부수지 않고 뼈대는 그대로 두고 넓히거나 고치는 거예요. 큰 수리 같은 거예요.",
-  "신속통합기획": "서울시가 재개발·재건축 계획을 같이 짜서 시간을 줄여 주는 제도예요.",
-  "모아타운": "낡은 빌라 동네를 작은 묶음으로 모아서 함께 새로 짓는 방법이에요.",
-  "반전세": "보증금을 꽤 내고 월세도 조금 내는 방식이에요. 전세와 월세의 중간이에요.",
-  "전세사기 체크리스트": "전세 계약 전에 사기를 피하려고 꼭 확인할 목록이에요. 집 신분증, 빚, 집주인 세금을 봐요.",
-  "최우선변제": "보증금이 적은 세입자는 집이 경매로 팔려도 일정 금액을 가장 먼저 돌려받을 수 있게 지켜 주는 규칙이에요.",
-  "임차권등기명령": "보증금을 못 돌려받고 이사 가야 할 때, 내 권리를 그 집에 남겨 두도록 법원에 부탁하는 거예요.",
-  "묵시적 갱신": "계약 끝날 때 아무도 아무 말 안 하면 저절로 2년 연장되는 거예요.",
-  "전월세 신고제": "전세·월세 계약을 하면 30일 안에 나라에 알려야 하는 규칙이에요.",
-  "역전세": "전세 값이 떨어져서 집주인이 보증금을 돌려주기 어려워진 상황이에요.",
-  "매매가격지수": "어느 때 집값을 100점으로 정하고, 지금은 몇 점인지 보는 숫자예요. 110이면 10% 오른 거예요.",
-  "거래량": "일정 기간 동안 팔린 집의 개수예요. 많으면 사려는 사람이 많다는 뜻이에요.",
-  "매수우위지수": "'사려는 사람이 많아요, 팔려는 사람이 많아요?'를 숫자로 나타낸 거예요. 100보다 크면 사려는 사람이 더 많아요.",
-  "PIR": "집값이 1년 수입의 몇 배인지예요. 12면 한 푼도 안 쓰고 12년 모아야 살 수 있다는 뜻이에요.",
-  "주택구입부담지수": "보통 가정이 보통 집을 사면 월급에서 얼마나 큰 부담이 되는지 보여 주는 숫자예요.",
-  "입주 물량": "그해 새로 다 지어져서 사람들이 들어가는 아파트 수예요.",
-  "인허가 · 착공 · 준공": "집 짓는 순서예요. 허락받기(인허가) → 공사 시작(착공) → 완성(준공).",
-  "투기과열지구 · 조정대상지역": "집값이 많이 오르는 곳에 붙이는 '주의' 표시예요. 대출이 줄고 규칙이 엄격해져요.",
-  "공급 대책 · 수요 대책": "집값을 잡는 두 방법이에요. 집을 더 짓거나(공급), 사려는 사람의 대출·세금을 조절하거나(수요).",
-  "신도시 (1기·2기·3기)": "나라가 계획해서 한꺼번에 새로 만든 도시예요. 분당·일산이 1기, 판교·동탄이 2기예요.",
-  "GTX": "수도권 먼 곳에서 서울 중심까지 아주 빠르게 가는 지하 급행열차예요.",
-  "역세권 · 학군": "역세권은 지하철역이 가까운 곳, 학군은 좋은 학교가 가까운 곳이에요. 둘 다 사람들이 좋아해서 집값이 높아요.",
-  "구축 · 준신축 · 신축": "지은 지 오래된 집(구축), 조금 된 집(준신축), 새 집(신축)이에요.",
-  "영끌 · 패닉바잉": "영끌은 '영혼까지 끌어모아' 모든 돈을 빌려 집을 사는 것, 패닉바잉은 '더 오르기 전에!' 하고 급하게 사는 거예요.",
-};
+// ------------------------------------------------------------------ 부동산 용어 사전 (내용은 terms.js)
 const termState = { q: "", cat: "" };
-function renderTerms(app) {
+async function renderTerms(app) {
+  await loadScript("terms.js");
   const st = termState, cats = ["매매·계약", "대출", "세금", "청약", "임대차", "정비사업", "시장"].filter(c => TERMS.some(t => t[0] === c));
   app.innerHTML = `
     <section class="panel">
@@ -2725,7 +2329,7 @@ function regBadges(code, detail) {
 
 // ------------------------------------------------------------------ 화면: 정부 정책 대출 (디딤돌·보금자리·버팀목·신생아 특례)
 // 조건은 2026-12 기준으로 은행·기금 상품안내를 모아 정리한 '대략적인 값'이에요. 자주 바뀌니 신청 전 기금e든든·한국주택금융공사에서 꼭 확인.
-const POLICY_AS_OF = "2026-12-19";
+const POLICY_AS_OF = "2026-12-22";
 const POLICY = [
   { id: "didim", kind: "buy", name: "디딤돌대출 (생애최초·신혼·일반)", who: "주택도시기금", link: "https://enhuf.molit.go.kr",
     rate: [2.85, 4.15], note: "소득·만기에 따라 금리가 달라지고, 청약통장·자녀 등 우대금리로 더 내려가요(최저 1.5%).",
@@ -2736,14 +2340,15 @@ const POLICY = [
       const pref = u.kids >= 3 ? 0.7 : u.kids === 2 ? 0.5 : u.kids === 1 ? 0.3 : (first || nw) ? 0.2 : 0;
       return { pref, prefWhy: u.kids ? `자녀 ${u.kids}명 우대` : first ? "생애최초 우대" : nw ? "신혼 우대" : "", reasons: [[!u.owner, "무주택 세대주"], [u.income <= inc, `부부 합산 소득 ${won(inc)} 이하${nw ? " (신혼)" : first ? " (생애최초)" : kids2 ? " (2자녀 이상)" : ""}`],
         [u.asset <= 51100, "순자산 5억 1,100만 원 이하"], [u.price <= priceCap, `집값 ${won(priceCap)} 이하`], [u.small, "전용 85㎡ 이하"]],
-        cap, ltv, label: [first && "생애최초", nw && "신혼부부", kids2 && "2자녀 이상"].filter(Boolean).join(" · ") + " 조건" || "일반 조건", ltvWhy: first ? (u.capital ? "생애최초 80%지만 수도권은 70%" : "생애최초 80%") : "" };
+        cap, ltv, label: [first && "생애최초", nw && "신혼부부", kids2 && "2자녀 이상"].filter(Boolean).join(" · ") + " 조건" || "일반 조건", ltvWhy: first ? (u.capital ? "생애최초 80%지만 수도권은 70%" : "생애최초 80%") : "",
+        cut: u.capital && !(u.income <= 4000 && u.price <= 30000) ? roomDeduct(u.sgg) : 0 };
     } },
   { id: "babyBuy", kind: "buy", name: "신생아 특례 디딤돌", who: "주택도시기금", link: "https://enhuf.molit.go.kr",
     rate: [1.8, 4.5], note: "특례 금리는 5년 동안이고, 그 뒤 아이를 더 낳으면 연장돼요.",
     check: (u) => ({ reasons: [[!u.owner, "무주택 세대주"], [u.baby, "2년 안에 아이를 낳았거나 입양(2023년 이후 출생)"], [u.income <= (u.dual ? 20000 : 13000), `부부 합산 소득 ${u.dual ? "2억 (맞벌이)" : "1억 3,000만"} 이하`],
       [u.asset <= 51100, "순자산 5억 1,100만 원 이하"], [u.price <= 90000, "집값 9억 이하"], [u.small, "전용 85㎡ 이하"]], cap: 40000, ltv: 70 }) },
   { id: "bogeum", kind: "buy", name: "보금자리론", who: "한국주택금융공사", link: "https://www.hf.go.kr",
-    rate: [4.9, 5.2], note: "만기 내내 금리가 그대로인 고정금리예요. 금리는 매달 바뀌어요(2026년 10월 공시 기준).",
+    rate: [5.0, 5.3], note: "만기 내내 금리가 그대로인 고정금리예요. 금리는 매달 바뀌어요(2026년 12월 공시 기준).",
     check: (u) => {
       const inc = u.kids >= 2 ? 10000 : u.kids === 1 ? 9000 : u.newlywed ? 8500 : 7000;
       const cap = u.first ? 42000 : u.kids >= 3 ? 40000 : 36000, ltv = u.first && !u.capital && !u.reg ? 80 : 70;
@@ -2751,8 +2356,8 @@ const POLICY = [
         label: u.first ? "생애최초 조건 (한도 4억 2,000만)" : "", ltvWhy: u.first ? (u.capital || u.reg ? "생애최초 80%지만 수도권·규제지역은 70%" : "생애최초 80%") : "" };
     } },
   { id: "bank", kind: "buy", name: "은행 주택담보대출", who: "시중 은행", link: "#/money",
-    rate: null, note: "정책 대출이 안 되면 보통 이걸 써요. DSR 40%(소득 기준)도 함께 걸려서 실제 한도는 '자금·대출 계산'에서 확인하세요.",
-    check: (u) => { const ltv = u.first ? 70 : u.reg ? 40 : 70, cap = u.price > 250000 && u.reg ? 20000 : u.price > 150000 && u.reg ? 40000 : 60000;
+    rate: null, note: "정책 대출이 안 되면 보통 이걸 써요. 은행이 자체 한도를 더 낮게 정하기도 해요(국민은행은 구입 자금 3억까지, 2026-12-09 기사 기준). DSR 40%(소득 기준)도 함께 걸려서 실제 한도는 '자금·대출 계산'에서 확인하세요.",
+    check: (u) => { const ltv = u.first ? 70 : u.reg ? 40 : 70, cap = loanCap(u.price)[0];
       return { reasons: [[true, "누구나 (소득·신용 심사)"], [!u.owner || true, u.owner ? "1주택자는 기존 집 처분 조건" : "무주택"]], cap, ltv,
         label: u.first ? "생애최초 LTV 70%" : u.reg ? "규제지역 LTV 40%" : "", ltvWhy: u.first ? (u.reg ? "규제지역이어도 생애최초는 70%" : "생애최초 70%") : u.reg ? "규제지역 40%" : "" }; } },
   { id: "butim", kind: "rent", name: "버팀목 전세대출", who: "주택도시기금", link: "https://enhuf.molit.go.kr",
@@ -2817,16 +2422,17 @@ async function renderPolicy(app) {
     const u = { ...st, capital: true, reg, toheo };
     $("#pRegTxt").textContent = [reg ? "규제지역" : "비규제", toheo ? "토지거래허가구역" : ""].filter(Boolean).join(" · ");
     const base = st.kind === "buy" ? st.price : st.deposit;
-    const rows = POLICY.filter(p => p.kind === st.kind).map(p0 => { const p = p0.rate ? p0 : { ...p0, rate: [bankRate, bankRate] }; const c = p.check(u); const ok = c.reasons.every(r => r[0]); const amt = Math.min(c.cap, Math.floor(base * c.ltv / 100)); const mid = Math.max(1.5, (p.rate[0] + p.rate[1]) / 2 - (c.pref || 0));
+    const rows = POLICY.filter(p => p.kind === st.kind).map(p0 => { const p = p0.rate ? p0 : { ...p0, rate: [bankRate, bankRate] }; const c = p.check(u); const ok = c.reasons.every(r => r[0]); const amt = Math.max(0, Math.min(c.cap, Math.floor(base * c.ltv / 100) - (c.cut || 0))); const mid = Math.max(1.5, (p.rate[0] + p.rate[1]) / 2 - (c.pref || 0));
       return { p, c, ok, amt, mid, pay: st.kind === "buy" ? annuity(amt, mid, 30) : amt * mid / 100 / 12 }; }).sort((a, b) => b.ok - a.ok || b.amt - a.amt);
     const okN = rows.filter(r => r.ok).length;
     $("#pResult").innerHTML = `<h2>받을 수 있는 대출 <span class="note">${okN}개</span></h2>
       ${rows.map(({ p, c, ok, amt, mid, pay }) => `<article class="pol${ok ? " ok" : ""}">
         <div class="row" style="margin:0"><b class="pol-name">${esc(p.name)}</b>${c.label ? `<span class="note">${c.label}</span>` : ""}<span class="spacer"></span><span class="badge ${ok ? "b-ok" : "b-no"}">${ok ? "조건 맞음" : "조건 안 맞음"}</span></div>
-        <div class="pol-nums"><div><span>최대</span><b>${won(amt)}</b><small>상품 한도 ${won(c.cap)} · ${st.kind === "buy" ? "집값" : "보증금"}의 ${c.ltv}%${c.ltvWhy ? ` (${esc(c.ltvWhy)})` : ""}</small></div>
+        <div class="pol-nums"><div><span>최대</span><b>${won(amt)}</b><small>상품 한도 ${won(c.cap)} · ${st.kind === "buy" ? "집값" : "보증금"}의 ${c.ltv}%${c.ltvWhy ? ` (${esc(c.ltvWhy)})` : ""}${c.cut ? ` − 방 공제 ${won(c.cut)}` : ""}</small></div>
           <div><span>금리</span><b>${p.rate[0] === p.rate[1] ? `약 ${p.rate[0]}` : `${p.rate[0]}~${p.rate[1]}`}%</b><small>${esc(p.who)}${p0id(p) === "bank" ? " 평균 (한국은행)" : ""}${c.pref ? ` · ${esc(c.prefWhy)} −${c.pref}%p` : ""}</small></div>
           <div><span>${st.kind === "buy" ? "월 상환" : "월 이자"}</span><b>${won(Math.round(pay))}</b><small>${mid.toFixed(2)}% 기준</small></div></div>
         <ul class="pol-why">${c.reasons.map(([y, t]) => `<li class="${y ? "y" : "n"}">${y ? "✓" : "✕"} ${esc(t)}</li>`).join("")}</ul>
+        ${c.cut ? `<p class="note">방 공제: 수도권 아파트는 세입자가 먼저 받을 수 있는 소액보증금만큼을 한도에서 빼요. 지역 구분은 어림이라 은행에서 확인하세요. 신생아 특례나 연소득 4,000만 이하·집값 3억 이하면 빼지 않아요.</p>` : ""}
         <p class="note">${esc(p.note)} <a href="${p.link}" target="_blank" rel="noopener">신청·자세히</a></p></article>`).join("")}`;
     $("#pReg").innerHTML = regLoanHtml(st.sgg, reg, toheo);
     $("#pPerks").innerHTML = perksHtml(st, reg);
@@ -2839,7 +2445,7 @@ async function renderPolicy(app) {
 function perksHtml(st, reg) {
   const P = [];
   if (st.first) P.push(["생애최초", [
-    ["은행 주담대 LTV 70%", reg ? "규제지역(보통 40%)에서도 70%까지 돼요. 다만 수도권 한도 6억은 그대로예요." : "집값의 70%까지 빌릴 수 있어요(수도권 최대 6억)."],
+    ["은행 주담대 LTV 70%", reg ? "규제지역(보통 40%)에서도 70%까지 돼요. 다만 수도권 한도(6억, 15억 초과 4억, 25억 초과 2억)는 그대로예요." : "집값의 70%까지 빌릴 수 있어요(수도권 최대 6억)."],
     ["디딤돌 생애최초", "소득 7,000만 이하까지, 한도 2억 4,000만, LTV 80%(수도권 70%), 우대금리 −0.2%p"],
     ["보금자리론 생애최초", "한도 4억 2,000만, LTV 80%(수도권·규제지역 70%)"],
     ["취득세 감면", "12억 이하 집이면 취득세에서 최대 200만 원 빼 줘요(출산 가구는 더 큼). 3개월 안에 전입해야 해요."],
@@ -2858,7 +2464,7 @@ function regLoanHtml(sgg, reg, toheo) {
     <div class="reg-pills" style="margin:0 0 10px">${reg ? `<span class="reg-pill rp-reg">규제지역</span>` : `<span class="reg-pill rp-reg">비규제지역</span>`}${toheo ? `<span class="reg-pill rp-toheo">토지거래허가구역 · ${z?.to ? z.to.replaceAll("-", ".") + "까지" : ""}</span>` : ""}</div>
     <div class="tbl-wrap"><table class="reg-cmp"><thead><tr><th></th><th>비규제지역</th><th>규제지역 (지금 ${reg ? "여기" : "아님"})</th></tr></thead><tbody>
       ${row("은행 주담대 LTV", "70% (생애최초 70%)", "40% (생애최초 70%)", reg)}
-      ${row("수도권 주담대 최대", "6억", "6억, 집값 15억 넘으면 4억 · 25억 넘으면 2억", reg)}
+      ${row("수도권 주담대 최대", "6억, 집값 15억 넘으면 4억 · 25억 넘으면 2억", "똑같아요", reg)}
       ${row("스트레스 DSR 가산", "수도권 3.0%p", "3.0%p", reg)}
       ${row("1주택자 전세대출 이자", "—", "DSR에 포함 (10·15 대책)", reg)}
       ${row("정책 대출 생애최초 LTV", "80%까지 가능", "70% (수도권 전체도 70%)", reg)}
@@ -2891,7 +2497,7 @@ async function route() {
     else if (page === "map") await renderMapPage(app, a);
     else if (page === "schools") await renderSchools(app, a);
     else if (page === "guide") renderGuide(app);
-    else if (page === "terms") renderTerms(app);
+    else if (page === "terms") await renderTerms(app);
     else if (page === "eras") await renderEras(app);
     else if (page === "reg") await renderReg(app);
     else if (page === "policy") await renderPolicy(app);
@@ -2907,16 +2513,23 @@ async function route() {
 
 load("latest.json").then(d => {
   LATEST = d;
-  TRADES = rowsToObjs(d.columns, d.trades);
-  const hist = d.missingMonths?.length ? ` · 과거 자료 ${d.historyMonths}개월 보관 (채우는 중)` : ` · 과거 자료 ${d.historyMonths}개월 보관`;
-  $("#meta").textContent = `${d.generatedAt} 집계 · 최근 3개월 거래 ${d.summary.total.toLocaleString()}건${hist}`;
-  { // 자료가 오래되면 위쪽에 알려줘요 (자동 수집이 멈췄을 수 있음)
-    const hrs = (Date.now() - new Date(d.generatedAt.replace(" ", "T") + "+09:00")) / 36e5;
-    if (hrs > 36 && !$("#staleBar")) $("#meta").insertAdjacentHTML("afterend", `<div id="staleBar" class="stale-bar">⚠️ 자료가 ${Math.floor(hrs / 24)}일 ${Math.floor(hrs % 24)}시간째 새로 안 바뀌었어요. 자동 수집이 멈췄을 수 있어요(GitHub 이슈 '집봄 자동 수집 점검'에 알림이 가요).</div>`);
+  TRADES = unpackLatest(d);
+  const hist = ` · ${sinceTxt()} 자료 보관${d.missingMonths?.length ? " (채우는 중)" : ""}`;
+  $("#meta").textContent = `실거래 ${d.generatedAt}까지 · 최근 3개월 거래 ${d.summary.total.toLocaleString()}건${hist}`;
+  { // 실거래를 제대로 못 받았으면 위쪽에 알려줘요
+    const gap = Math.floor((Date.now() - new Date(d.tradeDay + "T00:00:00+09:00")) / 864e5);
+    const msg = gap >= 2 ? `⚠️ 실거래가 ${gap}일째 새로 안 들어왔어요. 지금 보이는 실거래는 ${fmtDate(d.tradeDay)}까지예요. 자동 수집이 멈췄을 수 있어요(GitHub 이슈 '집봄 자동 수집 점검'에 알림이 가요).`
+      : !d.tradesOk ? `⚠️ 공공데이터 서버가 응답하지 않아 마지막 수집에서 새 실거래를 받지 못했어요. 지금 보이는 실거래는 ${fmtDate(d.tradeDay)}까지예요. 다음 수집(오전 6시 30분, 오후 6시)에 다시 시도해요.` : "";
+    if (msg && !$("#staleBar")) $("#strip").insertAdjacentHTML("beforebegin", `<div id="staleBar" class="stale-bar">${msg}</div>`);
   }
   $("#src").textContent = d.source;
   window.addEventListener("hashchange", route);
   setupSearch();
   renderStrip();
   loadCpi().then(route);
-}).catch(() => { $("#meta").textContent = "아직 데이터가 없어요. 첫 수집이 끝나면 표시돼요."; });
+}).catch((e) => {
+  console.error(e);
+  const off = !navigator.onLine;
+  $("#meta").textContent = off ? "인터넷이 연결되지 않았어요" : "데이터를 불러오지 못했어요";
+  $("#app").innerHTML = `<section class="panel"><div class="empty">${off ? "인터넷 연결이 없고 저장된 자료도 없어요. 연결한 뒤 다시 열어 주세요." : "데이터를 불러오지 못했어요. 잠시 뒤 다시 열어 주세요. 처음 설치했다면 첫 수집이 끝나야 보여요."}<br><button class="btn" style="margin-top:12px" onclick="location.reload()">다시 시도</button></div></section>`;
+});

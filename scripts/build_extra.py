@@ -2,12 +2,13 @@
 
 '단지·면적(unit)' = 같은 동·지번·단지명 + 전용면적 반올림(㎡). 매매와 전세를 이 단위로 짝지어요.
 """
+import bisect
 import gzip
 import json
 import math
 import statistics
 from collections import defaultdict
-from datetime import timedelta
+from datetime import date, timedelta
 
 
 def med(xs):
@@ -44,6 +45,84 @@ def unit_history(by_area):
     for u, months in by_area.items():
         hist[u] = sorted((d, p) for ym in months for p, d, _ in months[ym])
     return hist
+
+
+def odd_trades(hist, days=365, low=0.7, high=1.6, peers=3):
+    """같은 단지·면적의 앞뒤 1년 거래(3건 이상) 중위가와 동떨어진 거래를 골라낸다: {(unit, date, price)}
+
+    증여성 거래, 금액을 잘못 적은 신고 등이 섞여 최고가·하락률을 흔드는 걸 막으려는 것. 목록에는 그대로 보여 준다.
+    """
+    out = set()
+    for u, tr in hist.items():
+        if len(tr) <= peers:
+            continue
+        prices = [p for _, p in tr]
+        if max(prices) < min(prices) * min(high, 1 / low):
+            continue  # 가장 비싼 것과 싼 것이 이만큼도 차이 안 나면 볼 필요가 없다
+        nums = [date.fromisoformat(d).toordinal() for d, _ in tr]
+        for i, (d, p) in enumerate(tr):
+            lo, hi = bisect.bisect_left(nums, nums[i] - days), bisect.bisect_right(nums, nums[i] + days)
+            near = prices[lo:i] + prices[i + 1:hi]
+            if len(near) >= peers and not low <= p / med(near) <= high:
+                out.add((u, d, p))
+    return out
+
+
+def price_index(units, months, need):
+    """같은 단지·면적끼리만 비교한 가격지수. 돌려주는 값: [[ym, 지수(첫 달 = 100), 그 달에 비교한 단지·면적 수]]
+
+    log(가격) = 단지·면적의 고유 수준 + 그 달의 시세, 로 보고 두 값을 번갈아 맞춘다(고정효과 모형).
+    직전 달하고만 비교해 이어 붙이면 작은 치우침이 달마다 쌓여 몇 년 뒤 크게 어긋나서 이 방법을 쓴다.
+    units: 단지·면적마다 {ym: 그 달 중위가}
+    """
+    obs = [(i, ym, math.log(p)) for i, u in enumerate(units) if len(u) > 1 for ym, p in u.items()]
+    level = {}
+    for step in range(2):
+        while True:  # 비교할 단지가 적은 달과, 한 달에만 남은 단지는 뺀다
+            n_month, n_unit = defaultdict(int), defaultdict(int)
+            for i, ym, _ in obs:
+                n_month[ym] += 1
+                n_unit[i] += 1
+            keep = [o for o in obs if n_month[o[1]] >= need and n_unit[o[0]] > 1]
+            if len(keep) == len(obs):
+                break
+            obs = keep
+        if len(n_month) < 6:
+            return []
+        level = {ym: level.get(ym, 0.0) for ym in n_month}
+        for _ in range(60):
+            own, tot = defaultdict(float), defaultdict(float)
+            for i, ym, y in obs:
+                own[i] += y - level[ym]
+            for i in own:
+                own[i] /= n_unit[i]
+            for i, ym, y in obs:
+                tot[ym] += y - own[i]
+            new = {ym: tot[ym] / n_month[ym] for ym in n_month}
+            moved = max(abs(new[ym] - level[ym]) for ym in new)
+            level = new
+            if moved < 1e-5:
+                break
+        if step == 0:  # 크게 벗어난 거래(25% 넘게)를 빼고 한 번 더 맞춘다
+            obs = [o for o in obs if abs(o[2] - own[o[0]] - level[o[1]]) < 0.25]
+    order = [ym for ym in months if ym in level]
+    first = level[order[0]]
+    return [[ym, round(math.exp(level[ym] - first) * 100, 2), n_month[ym]] for ym in order]
+
+
+def index_change(series, now, ago):
+    """지수로 본 1년 변화(%): 최근 석 달 평균과 1년 전 같은 석 달 평균을 비교한다."""
+    lv = {ym: math.log(v) for ym, v, _ in series}
+    a, b = [lv[ym] for ym in now if ym in lv], [lv[ym] for ym in ago if ym in lv]
+    if len(a) < 2 or len(b) < 2:
+        return None
+    return round((math.exp(sum(a) / len(a) - sum(b) / len(b)) - 1) * 100, 1)
+
+
+def top_before(tr, day):
+    """날짜순 거래 목록에서 그날보다 앞선 거래의 최고가"""
+    k = bisect.bisect_left(tr, (day, 0))
+    return max((p for _, p in tr[:k]), default=None)
 
 
 def prev_max_table(hist):
