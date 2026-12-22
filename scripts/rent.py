@@ -82,7 +82,7 @@ def main():
         sys.exit("DATA_GO_KR_KEY가 없어요")
     store = Path(args.store)
     months = collect.months_back(args.history, datetime.now(collect.KST))
-    errors, done = [], 0
+    errors, done, stopped = [], 0, False
     try:
         for ym in months[:args.recent]:
             rows, failed = fetch(ym, key, errors)
@@ -103,11 +103,14 @@ def main():
             done += 1
             print(f"전월세 {ym}: 과거 자료 {len(rows)}건 저장", flush=True)
     except (collect.QuotaExceeded, collect.Unreachable) as e:
+        stopped = True
         print(f"전월세 수집 멈춤: {e}")
     have = [m for m in months if path_of(store, m).exists()]
     print(f"전월세 보관 {len(have)}/{len(months)}개월, 오류 {len(errors)}건")
     for e in errors[:5]:
         print("  ", e)
+    if stopped:
+        sys.exit(1)  # 고장 알림이 알아채도록 실패로 끝낸다
 
 
 if __name__ == "__main__":

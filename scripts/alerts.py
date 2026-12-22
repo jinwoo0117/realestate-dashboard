@@ -33,6 +33,13 @@ def won(man):
     return f"{eok}억 {rest:,}" if eok and rest else f"{eok}억" if eok else f"{rest:,}만"
 
 
+def unpack(latest):
+    """latest.json은 단지·면적 정보를 한 번만 적어 둬서, 거래마다 다시 붙인다."""
+    cx = [dict(zip(latest["cxColumns"], r)) for r in latest["cx"]]
+    units = [{**cx[r[0]], **dict(zip(latest["unitColumns"][1:], r[1:]))} for r in latest["units"]]
+    return [{**units[r[0]], **dict(zip(latest["columns"][1:], r[1:]))} for r in latest["trades"]]
+
+
 def find_config(repo, owner):
     issues = gh("GET", f"/repos/{repo}/issues?state=open&creator={owner}&per_page=50&sort=created&direction=desc")
     for it in issues:
@@ -72,8 +79,8 @@ def main():
     latest = json.loads((Path(args.site) / "latest.json").read_text(encoding="utf-8"))
     names = latest["regionNames"]
     today = latest["today"]
-    cols = latest["columns"]
-    trades = [dict(zip(cols, r)) for r in latest["trades"]]
+    trade_day = latest["tradeDay"]  # 실거래를 끝까지 받은 마지막 날
+    trades = unpack(latest)
 
     regions = set(cfg.get("regions", []))
     sidos = {"서울": "11", "인천": "28", "경기": "41"}
@@ -83,9 +90,10 @@ def main():
         return sgg in regions or "수도권" in regions or any(s in regions and sgg.startswith(p) for s, p in sidos.items())
 
     lines = []
-    # 1) 오늘 새로 올라온 거래 (아침 수집 뒤 하루 한 번만)
-    if latest.get("tracking") and state.get("tradeDay") != today:
-        new = [t for t in trades if t["firstSeen"] == today and not t["cancel"]]
+    # 1) 지난 알림 뒤에 새로 올라온 거래 (실거래를 끝까지 받은 날에만, 하루 한 번)
+    if latest.get("tracking") and (state.get("tradeDay") or "") < trade_day:
+        since = state.get("tradeDay") or latest["newSince"]
+        new = [t for t in trades if since < (t["firstSeen"] or "") <= trade_day and not t["cancel"]]
         mine = [t for t in new if t["cid"] in cx]
         if mine:
             lines.append(f"### 관심 단지 새 거래 {len(mine)}건")
@@ -105,7 +113,7 @@ def main():
                 prev = f" (이전 최고 {won(t['prevMax'])})" if t["prevMax"] else ""
                 lines.append(f"- 신고가 [{t['apt']}]({site}#/c/{t['sgg']}/{t['cid']}) {names.get(t['sgg'], '')} "
                              f"{t['area']:g}㎡ **{won(t['price'])}**{prev}")
-        state["tradeDay"] = today
+        state["tradeDay"] = trade_day
 
     # 2) 관심 지역의 새 청약 공고
     if cfg.get("apply", True):

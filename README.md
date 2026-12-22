@@ -14,12 +14,16 @@ GitHub Pages로 대시보드를 보여줘요. 파이썬 표준 라이브러리�
 ## 구조
 - `scripts/regions.py` 수도권 시군구 코드 (2026년 화성·인천 개편 반영, 옛 코드도 과거 거래용으로 포함)
 - `scripts/collect.py` 수집기. 월별 원자료를 `store/archive/YYYYMM.json.gz`에 쌓아요.
-  매번 최근 3개월은 다시 받고, 최근 60개월 중 빠진 달은 최신 달부터 채워요. 하루 호출 한도에 걸리면 다음 날 이어서 받아요.
+  매번 최근 3개월은 다시 받고, 최근 60개월 중 빠진 달은 최신 달부터 채우고, 더 오래된 달은 하루 4달씩 돌아가며 다시 받아 늦은 해제를 반영해요. 하루 호출 한도에 걸리면 다음 날 이어서 받아요.
 - `scripts/apply.py` 청약홈 API로 수도권 분양 공고·주택형·경쟁률·당첨가점 수집 (`store/apply.json`)
 - `scripts/make_map.py` 시군구 경계 지도(docs/map.json) 생성. 행정구역이 바뀔 때만 실행
 - `scripts/build.py` 원자료로 화면용 집계 파일(`latest.json`, `regions.json`, `ranking.json`, `complexes.json`, `complex/*.json`)을 만들어요.
-- `docs/` 대시보드 화면 (index.html, app.js, style.css)
-- `.github/workflows/collect.yml` 매일 오전 6시 30분(KST) 수집 → 원자료는 `data` 브랜치에 저장 → Pages로 배포
+- `docs/` 대시보드 화면 (index.html, app.js, style.css). 대출·세금 계산은 `calc.js`, 용어 사전 내용은 `terms.js`
+- `.github/workflows/collect.yml` 매일 오전 6시 30분(KST) 수집, 못 받았으면 오후 6시에 재시도 → 원자료는 `data` 브랜치에 저장 → Pages로 배포
+
+- `scripts/guard.py` 원자료를 덮어쓰기 전에 파일이 사라지거나 크게 줄지 않았는지 확인해요. 이상하면 저장하지 않고 멈춰요.
+- `scripts/health.py` 수집이 실패하거나 실거래가 이틀 넘게 안 들어오면 GitHub 이슈로 알려요.
+- `tests/` 계산과 수집 규칙 시험. `python3 -m unittest discover -s tests`와 `node --test tests/*.test.js`로 돌려요.
 
 ## 설정
 1. Settings → Secrets and variables → Actions에 `DATA_GO_KR_KEY` (공공데이터포털 일반 인증키, Decoding)
@@ -37,5 +41,5 @@ cd docs && python3 -m http.server 8000   # 브라우저에서 http://localhost:8
 
 ## 숫자 읽는 법
 - 거래가: 실제 계약 금액. 중위가·평당가: 그 달 거래를 모은 통계값 (평당가 = 거래가 ÷ 전용면적 평)
-- 신고가·최고점: 보관 기간(60개월) 안에서 같은 단지·같은 전용면적(반올림 ㎡)끼리 비교
+- 신고가·최고점: 가진 거래(2022년 1월 이후) 안에서 같은 단지·같은 전용면적(반올림 ㎡)끼리 비교
 - 오늘 새로 올라온 거래: 어제 수집 때는 없었고 오늘 처음 보인 거래 (신고는 계약 후 최대 30일 늦게 올라와요)

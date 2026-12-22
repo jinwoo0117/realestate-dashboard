@@ -10,7 +10,7 @@ from pathlib import Path
 API = "https://api.github.com"
 TITLE = "집봄 자동 수집 점검"
 KST = dt.timezone(dt.timedelta(hours=9))
-STEP_NAMES = {"trades": "실거래가 수집", "apply": "청약 공고", "rent": "전월세 수집", "news": "뉴스·금리", "history": "긴 집값 역사",
+STEP_NAMES = {"store": "보관 자료 내려받기", "trades": "실거래가 수집", "apply": "청약 공고", "rent": "전월세 수집", "news": "뉴스·금리", "history": "긴 집값 역사",
               "schools": "학교 정보", "supply": "지역 수급(KOSIS)", "geo": "역·단지 위치(OSM)", "geocode": "단지 주소 위치(카카오)",
               "build": "화면용 집계", "alerts": "관심 알림", "save": "자료 저장", "deploy": "사이트 배포"}
 
@@ -33,19 +33,36 @@ def age_hours(s):
     return (dt.datetime.now(KST) - t).total_seconds() / 3600
 
 
+def trade_problem(meta, today):
+    """실거래를 끝까지 받은 마지막 날이 이틀 넘게 지났으면 알릴 말을 돌려준다."""
+    day = meta.get("tradeDay")
+    if not day:
+        return "- ⚠️ **실거래가** 자료를 아직 끝까지 받은 적이 없어요"
+    gap = (today - dt.date.fromisoformat(day)).days
+    if gap >= 2:
+        return f"- ⚠️ **실거래가** 자료가 {gap}일째 새로 안 들어왔어요 (마지막 {day})"
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--store", default="store")
     ap.add_argument("--site", default="site/data")
     ap.add_argument("--dry", action="store_true")
     a = ap.parse_args()
     outcomes = json.loads(os.environ.get("OUTCOMES", "{}"))
     problems = [f"- ❌ **{STEP_NAMES.get(k, k)}** 단계가 실패했어요" for k, v in outcomes.items() if v == "failure"]
     site = Path(a.site)
+    meta_path = Path(a.store) / "meta.json"
+    if meta_path.exists():
+        p = trade_problem(json.loads(meta_path.read_text(encoding="utf-8")), dt.datetime.now(KST).date())
+        if p:
+            problems.append(p)
 
     def read(name):
         p = site / name
         return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
-    for name, label, limit in [("news.json", "뉴스·금리", 30), ("history.json", "긴 집값 역사", 24 * 40)]:
+    for name, label, limit in [("news.json", "뉴스·금리", 30), ("history.json", "긴 집값 역사", 24 * 40)] if site.exists() else []:
         d = read(name)
         h = age_hours((d or {}).get("updatedAt"))
         if d is None:

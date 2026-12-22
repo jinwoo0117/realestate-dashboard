@@ -10,7 +10,7 @@
   --band: rgba(181, 83, 47, .10);
   --up: #c0442a; --down: #3b6fb5; --warn: #a8641a;
   /* 원형·막대 차트 범주 색 (색약 검사 통과 순서) */
-  --cat-1: #b5532f; --cat-2: #3b6fb5; --cat-3: #d99a3c; --cat-4: #2e8a57; --cat-0: #d8cfc3;
+  --cat-1: #b5532f; --cat-2: #3b6fb5; --cat-3: #d99a3c; --cat-4: #2e8a57; --cat-0: #d8cfc3; --cat-low: #8f7f70;
   --seq-0: #f6efe7; --seq-1: #f7dcc4; --seq-2: #f5bf98; --seq-3: #f09b67; --seq-4: #e2733b; --seq-5: #c4521f; --seq-6: #8f3a14;
   --div-n3: #2f6db8; --div-n2: #7fa9dc; --div-n1: #c5d7ee; --div-0: #ebe4d8; --div-p1: #f3c7c4; --div-p2: #e48580; --div-p3: #c23b3b;
   --nodata: #efe7da;
@@ -21,7 +21,7 @@
     --bg: #171411; --surface: #1f1b18; --text: #f1ebe2; --muted: #a89d92; --faint: #6f665e;
     --line: #322b25; --grid: #29231f; --chip: #2a2420;
     --ink: #f1ebe2; --accent: #e0794f;
-    --cat-1: #e0794f; --cat-2: #6e9be0; --cat-3: #c99238; --cat-4: #47a872; --cat-0: #3a332d;
+    --cat-1: #e0794f; --cat-2: #6e9be0; --cat-3: #c99238; --cat-4: #47a872; --cat-0: #3a332d; --cat-low: #8a7c70;
     --series-1: #d6d6d6; --series-2: #e76624; --series-3: #00a888; --cmp-1: #338ced;
     --band: rgba(239, 239, 239, .1);
     --up: #eb6263; --down: #338ced; --warn: #fbbf24;
@@ -317,7 +317,7 @@ nav { margin-bottom: 0; }
 .bigmap { height: 640px; border-radius: 12px; margin-top: 14px; border: 1px solid var(--line); z-index: 0; }
 .minimap { height: 280px; border-radius: 10px; margin: 12px 0 4px; border: 1px solid var(--line); z-index: 0; }
 .mk-st span { display: inline-block; transform: translate(-50%, -50%); background: #1f1f1f; color: #fff; font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 4px; white-space: nowrap; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
-.mk-sc span { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: #fff; font-size: 10px; font-weight: 700; border: 1.5px solid #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+.mk-sc span { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: #fff; font-size: 11px; font-weight: 700; border: 1.5px solid #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
 .leaflet-popup-content { font-size: 13px; line-height: 1.5; min-width: 220px; }
 .leaflet-container { font: inherit; }
 @media (max-width: 700px) { .bigmap { height: 480px; } }
@@ -546,3 +546,30 @@ h2 { font-size: 17px; }
 .perk li b { margin-right: 4px; }
 .stale-bar { margin-top: 6px; font-size: 12.5px; color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); border-radius: 6px; padding: 4px 8px; display: inline-block; }
 .tiny-inp { width: 52px; padding: 2px 4px; font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--text); }
+
+/* 휴대폰: 넓은 표를 옆으로 밀지 않게 한 줄을 카드 한 장으로 (app.js cardTable) */
+table.mini td:first-child { white-space: normal; padding-right: 10px; }
+.reg-cmp td, .reg-cmp th { white-space: normal; }
+@media (max-width: 700px) {
+  table.m-cards, .m-cards tbody { display: block; }
+  .m-cards thead, .m-cards tr:first-child:has(> th) { display: none; }
+  .m-cards tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; padding: 14px 0; border-bottom: 1px solid var(--line); position: relative; }
+  .m-cards td, .m-cards td.num { display: block; padding: 0; border: 0; white-space: normal; text-align: left; font-size: 14px; line-height: 1.4; min-width: 0; }
+  .m-cards td[data-l]::before { content: attr(data-l); display: block; color: var(--muted); font-size: 11.5px; }
+  .m-cards td.c-main { grid-column: 1 / -1; display: block; text-align: left; font-size: 15px; font-weight: 600; padding-right: 40px; }
+  .m-cards td.c-star { position: absolute; right: 0; top: 4px; z-index: 1; }
+  .m-cards td.empty { grid-column: 1 / -1; display: block; text-align: center; }
+  .m-cards td .note { white-space: nowrap; }
+  .m-cards td.c-main { order: -1; }
+  .m-cards td.c-main .note { font-weight: 400; white-space: normal; }
+  .m-cards td .jrbar { display: none; }
+  /* 손가락으로 누르기 쉬운 크기 */
+  .star { min-width: 36px; min-height: 36px; font-size: 18px; }
+  .chips2 .c2, .seg button, .seg a, .btn { min-height: 34px; }
+  .idx-tbl { font-size: 12px; } .idx-tbl td, .idx-tbl th { padding: 6px 2px; }
+}
+.stale-bar { display: block; margin: 0 auto 10px; max-width: 1108px; font-size: 13px; padding: 8px 12px; line-height: 1.5; }
+@media (max-width: 700px) { .stale-bar { margin: 0 16px 10px; } .pol-nums b { font-size: 16px; } }
+@media (min-width: 701px) { #trT td, #trT th, #rTbl td, #rTbl th { padding-left: 4px; padding-right: 4px; } }
+@media (max-width: 860px) { .map-layout { grid-template-columns: minmax(0, 1fr); } .map-layout > * { min-width: 0; } }
+@media (max-width: 600px) { .kv4 { grid-template-columns: 1fr 1fr; } }
