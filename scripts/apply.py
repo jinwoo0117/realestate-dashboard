@@ -138,13 +138,14 @@ def main():
     old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"notices": {}}
     notices = old["notices"]
     since = (datetime.now(KST) - timedelta(days=args.days)).strftime("%Y-%m-%d")
-    errors, shown_fields = [], False
+    errors, shown_fields, lists_failed = [], False, 0
 
     for kind, (list_op, mdl_op) in KINDS.items():
         try:
             rows = call(DETAIL, list_op, key, {"cond[RCRIT_PBLANC_DE::GTE]": since})
         except Exception as e:
             errors.append(str(e))
+            lists_failed += 1
             print(f"{kind} 공고 목록 실패: {e}", flush=True)
             continue
         if rows and not shown_fields:
@@ -173,6 +174,8 @@ def main():
             notices[n["id"]] = n
             time.sleep(0.1)
 
+    if lists_failed == len(KINDS):
+        sys.exit("청약 공고를 하나도 못 받았어요. 예전 자료를 그대로 두고 보충 실행에서 다시 받아요.")
     out = {"updatedAt": datetime.now(KST).strftime("%Y-%m-%d %H:%M"), "notices": notices, "errors": errors[:20]}
     store.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")

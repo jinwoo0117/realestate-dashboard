@@ -223,6 +223,12 @@ def collect_ecos(log, key, today):
     return out, sample
 
 
+def search_failed(log):
+    """Google 뉴스 검색이 절반 넘게 실패했는지. 한두 개만 실패한 건 다음 실행에서 채워져서 괜찮다."""
+    failed = sum("검색 실패:" in line or line.startswith("뉴스 '") and "' 실패:" in line for line in log)
+    return failed * 2 > len(GOV_SEARCH) + len(NEWS_QUERIES)
+
+
 def norm(title):
     return re.sub(r"[^0-9A-Za-z가-힣]", "", title)[:40]
 
@@ -268,8 +274,10 @@ def main():
     ind = old.get("indicators", {})
     ind.update(indicators)
 
+    # 검색이 거의 다 실패했으면 갱신 시각을 그대로 둬서 새로 받은 것처럼 보이지 않게 해요.
+    failed = search_failed(log)
     result = {
-        "updatedAt": now.strftime("%Y-%m-%d %H:%M"),
+        "updatedAt": old.get("updatedAt") if failed and old else now.strftime("%Y-%m-%d %H:%M"),
         "categories": {k: v for k, v, _ in CATEGORIES} | {"market": "시장"},
         "items": items,
         "indicators": ind,
@@ -281,8 +289,8 @@ def main():
         json.dump(result, f, ensure_ascii=False)
     print("\n".join(log))
     print(f"뉴스·정책 {len(items)}건 저장 (정부 {sum(i['kind'] == 'gov' for i in items)}건)")
-    if not items and not ind:
-        sys.exit(1)
+    if failed or (not items and not ind):
+        sys.exit("뉴스 검색을 제대로 못 받았어요. 예전 기사는 그대로 두고 보충 실행에서 다시 받아요.")
 
 
 if __name__ == "__main__":
