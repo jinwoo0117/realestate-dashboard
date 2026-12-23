@@ -4,6 +4,8 @@ on:
   schedule:
     - cron: "30 21 * * *"   # 매일 오전 6시 30분(KST). 8시 브리핑 전에 끝나요.
     - cron: "0 9 * * *"     # 매일 오후 6시(KST): 뉴스·청약을 새로 받고, 아침에 실거래를 못 받았으면 다시 시도해요.
+    - cron: "17 23 * * *"   # 오전 8시 17분(KST) 보충 실행: 아침에 못 받은 자료가 있을 때만 다시 받아요.
+    - cron: "17 11 * * *"   # 오후 8시 17분(KST) 보충 실행: 저녁에 못 받은 자료가 있을 때만 다시 받아요.
   workflow_dispatch:         # Actions 탭에서 손으로도 실행 가능
     inputs:
       deploy_only:
@@ -22,7 +24,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 보충 실행일 때만 앞 실행의 기록(data 브랜치의 retry.json)을 보고 할 일이 있는지 정해요.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      go: ${{ steps.plan.outputs.go }}
+      only: ${{ steps.plan.outputs.only }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 할 일 정하기
+        id: plan
+        env:
+          CATCH_UP: ${{ github.event.schedule == '17 23 * * *' || github.event.schedule == '17 11 * * *' }}
+        run: |
+          if [ "$CATCH_UP" != true ]; then
+            echo "go=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # 기록을 못 읽으면 빈 파일로 넘겨서 전부 다시 받게 해요
+          git fetch -q --depth 1 origin data && git show FETCH_HEAD:retry.json > "$RUNNER_TEMP/retry.json" || true
+          python3 scripts/retry.py plan --file "$RUNNER_TEMP/retry.json" | tee -a "$GITHUB_OUTPUT"
+
   collect:
+    needs: plan
+    if: ${{ needs.plan.outputs.go == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
     environment:
@@ -66,11 +92,11 @@ jobs:
         continue-on-error: true   # 실거래를 못 받아도 뉴스·청약은 새로 올리고, 맨 끝 '고장 알림'이 알려요
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
-        run: python scripts/collect.py --store store ${{ github.event.schedule == '0 9 * * *' && '--if-needed' || '' }}
+        run: python scripts/collect.py --store store ${{ github.event_name == 'schedule' && github.event.schedule != '30 21 * * *' && '--if-needed' || '' }}
 
       - name: 청약 공고 수집 (청약홈)
         id: apply
-        if: ${{ github.event.inputs.deploy_only != 'true' }}
+        if: ${{ github.event.inputs.deploy_only != 'true' && (needs.plan.outputs.only == '' || contains(needs.plan.outputs.only, 'apply')) }}
         continue-on-error: true
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
@@ -78,7 +104,7 @@ jobs:
 
       - name: 전월세 실거래 수집 (전세가율용, 빠진 달은 한 번에 12개월씩)
         id: rent
-        if: ${{ github.event.inputs.deploy_only != 'true' }}
+        if: ${{ github.event.inputs.deploy_only != 'true' && (needs.plan.outputs.only == '' || contains(needs.plan.outputs.only, 'rent')) }}
         continue-on-error: true
         timeout-minutes: 90
         env:
@@ -88,6 +114,7 @@ jobs:
       # 뉴스·정책은 가벼워서 화면만 다시 배포할 때도 새로 받아요.
       - name: 뉴스·정책·금리 수집
         id: news
+        if: ${{ (needs.plan.outputs.only == '' || contains(needs.plan.outputs.only, 'news')) }}
         continue-on-error: true
         env:
           ECOS_KEY: ${{ secrets.ECOS_KEY }}
@@ -151,6 +178,12 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python scripts/alerts.py --site site/data --store store
 
+      - name: 못 받은 자료 적어 두기 (보충 실행이 읽어요)
+        if: ${{ always() && steps.store.outcome == 'success' }}
+        env:
+          OUTCOMES: '{"trades":"${{ steps.trades.outcome }}","apply":"${{ steps.apply.outcome }}","rent":"${{ steps.rent.outcome }}","news":"${{ steps.news.outcome }}","build":"${{ steps.build.outcome }}","geocode":"${{ steps.geocode.outcome }}"}'
+        run: python scripts/retry.py note --store store
+
       - name: 보관 자료 저장
         id: save
         if: ${{ always() && steps.store.outcome == 'success' }}
@@ -179,5 +212,6 @@ jobs:
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          WILL_RETRY: ${{ github.event.schedule == '30 21 * * *' || github.event.schedule == '0 9 * * *' }}
           OUTCOMES: '{"store":"${{ steps.store.outcome }}","trades":"${{ steps.trades.outcome }}","apply":"${{ steps.apply.outcome }}","rent":"${{ steps.rent.outcome }}","news":"${{ steps.news.outcome }}","history":"${{ steps.history.outcome }}","schools":"${{ steps.schools.outcome }}","supply":"${{ steps.supply.outcome }}","geo":"${{ steps.geo.outcome }}","geocode":"${{ steps.geocode.outcome }}","build":"${{ steps.build.outcome }}","alerts":"${{ steps.alerts.outcome }}","save":"${{ steps.save.outcome }}","deploy":"${{ steps.deploy.outcome }}"}'
         run: python scripts/health.py --site site/data --store store

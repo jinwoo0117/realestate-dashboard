@@ -22,7 +22,8 @@ GitHub Pages로 대시보드를 보여줘요. 파이썬 표준 라이브러리�
 - `.github/workflows/collect.yml` 매일 오전 6시 30분(KST) 수집, 못 받았으면 오후 6시에 재시도 → 원자료는 `data` 브랜치에 저장 → Pages로 배포
 
 - `scripts/guard.py` 원자료를 덮어쓰기 전에 파일이 사라지거나 크게 줄지 않았는지 확인해요. 이상하면 저장하지 않고 멈춰요.
-- `scripts/health.py` 수집이 실패하거나 실거래가 이틀 넘게 안 들어오면 GitHub 이슈로 알려요.
+- `scripts/retry.py` 못 받은 자료를 적어 두면, 오전 8시 17분·오후 8시 17분(KST) 보충 실행이 새 컴퓨터에서 빠진 것만 다시 받아요. 빠진 게 없으면 바로 끝나요.
+- `scripts/health.py` 보충 실행까지 실패하거나 실거래가 이틀 넘게 안 들어오면 GitHub 이슈로 알려요.
 - `tests/` 계산과 수집 규칙 시험. `python3 -m unittest discover -s tests`와 `node --test tests/*.test.js`로 돌려요.
 
 ## 설정

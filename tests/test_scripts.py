@@ -16,6 +16,8 @@ import build_extra as bx  # noqa: E402
 import collect  # noqa: E402
 import guard  # noqa: E402
 import health  # noqa: E402
+import news  # noqa: E402
+import retry  # noqa: E402
 
 C = collect.C
 
@@ -161,6 +163,47 @@ class Safety(unittest.TestCase):
         self.assertIsNone(health.trade_problem({"tradeDay": "2026-12-21"}, day))
         self.assertIn("2일째", health.trade_problem({"tradeDay": "2026-12-20"}, day))
         self.assertIn("받은 적이", health.trade_problem({}, day))
+
+
+class Retry(unittest.TestCase):
+    NOW = dt.datetime(2026, 12, 23, 8, 50, tzinfo=retry.KST)
+
+    def test_plan(self):
+        self.assertEqual(retry.plan({"at": "2026-12-23 07:29", "steps": []}, self.NOW), (False, []))
+        self.assertEqual(retry.plan({"at": "2026-12-23 07:29", "steps": ["trades", "news"]}, self.NOW), (True, ["trades", "news"]))
+        # 정규 실행이 끝까지 못 갔거나 기록을 못 읽으면 전부 다시 받는다
+        self.assertEqual(retry.plan({"at": "2026-12-22 18:50", "steps": []}, self.NOW), (True, []))
+        self.assertEqual(retry.plan(None, self.NOW), (True, []))
+
+    def test_skipped_step_stays_pending(self):
+        out = {"trades": "skipped", "rent": "skipped", "news": "failure", "apply": "success"}
+        self.assertEqual(retry.pending_steps(out, ["trades", "apply"]), ["trades", "news"])
+
+    def test_alert_waits_for_retry(self):
+        bad = {"trades": "failure", "rent": "failure", "news": "success"}
+        self.assertTrue(health.can_wait(bad, [], True))
+        self.assertFalse(health.can_wait(bad, [], False))
+        self.assertFalse(health.can_wait(bad, ["실거래가 3일째"], True))
+        self.assertFalse(health.can_wait({**bad, "deploy": "failure"}, [], True))
+
+    def test_news_search_failure(self):
+        line = "뉴스 '{}' 실패: HTTP Error 503"
+        gov = "금융위원회 정책브리핑 검색 실패: HTTP Error 503"
+        self.assertTrue(news.search_failed([gov] * 3 + [line.format(q) for q in news.NEWS_QUERIES]))
+        self.assertFalse(news.search_failed([line.format("전세 시장"), "국토교통부 보도자료 실패 (x): timed out"]))
+
+    def test_news_failure_keeps_old_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "news.json"
+            path.write_text(json.dumps({"updatedAt": "2026-12-23 07:25", "items": [], "indicators": {}}), encoding="utf-8")
+
+            def down(url, tries=3):
+                raise OSError("HTTP Error 503")
+            with mock.patch.object(news, "get", down), mock.patch.object(sys, "argv", ["news.py", "--store", tmp]), \
+                    contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as end:
+                news.main()
+            self.assertTrue(end.exception.code)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["updatedAt"], "2026-12-23 07:25")
 
 
 if __name__ == "__main__":
