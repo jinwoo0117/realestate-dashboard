@@ -4,7 +4,9 @@ on:
   schedule:
     - cron: "30 21 * * *"   # 매일 오전 6시 30분(KST). 8시 브리핑 전에 끝나요.
     - cron: "0 9 * * *"     # 매일 오후 6시(KST): 뉴스·청약을 새로 받고, 아침에 실거래를 못 받았으면 다시 시도해요.
-    - cron: "17 23 * * *"   # 오전 8시 17분(KST) 보충 실행: 아침에 못 받은 자료가 있을 때만 다시 받아요.
+    # 오전 7시 무렵에 한국 사이트 연결이 막히는 날이 있어서, 아침에는 두 번 더 시도해요.
+    - cron: "23 22 * * *"   # 오전 7시 23분(KST) 보충 실행: 아침에 못 받은 자료가 있을 때만 다시 받아요.
+    - cron: "47 23 * * *"   # 오전 8시 47분(KST) 보충 실행: 그래도 못 받은 자료가 있을 때만 한 번 더 받아요.
     - cron: "17 11 * * *"   # 오후 8시 17분(KST) 보충 실행: 저녁에 못 받은 자료가 있을 때만 다시 받아요.
   workflow_dispatch:         # Actions 탭에서 손으로도 실행 가능
     inputs:
@@ -36,7 +38,7 @@ jobs:
       - name: 할 일 정하기
         id: plan
         env:
-          CATCH_UP: ${{ github.event.schedule == '17 23 * * *' || github.event.schedule == '17 11 * * *' }}
+          CATCH_UP: ${{ github.event.schedule == '23 22 * * *' || github.event.schedule == '47 23 * * *' || github.event.schedule == '17 11 * * *' }}
         run: |
           if [ "$CATCH_UP" != true ]; then
             echo "go=true" >> "$GITHUB_OUTPUT"
@@ -212,6 +214,6 @@ jobs:
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          WILL_RETRY: ${{ github.event.schedule == '30 21 * * *' || github.event.schedule == '0 9 * * *' }}
+          WILL_RETRY: ${{ github.event.schedule == '30 21 * * *' || github.event.schedule == '23 22 * * *' || github.event.schedule == '0 9 * * *' }}
           OUTCOMES: '{"store":"${{ steps.store.outcome }}","trades":"${{ steps.trades.outcome }}","apply":"${{ steps.apply.outcome }}","rent":"${{ steps.rent.outcome }}","news":"${{ steps.news.outcome }}","history":"${{ steps.history.outcome }}","schools":"${{ steps.schools.outcome }}","supply":"${{ steps.supply.outcome }}","geo":"${{ steps.geo.outcome }}","geocode":"${{ steps.geocode.outcome }}","build":"${{ steps.build.outcome }}","alerts":"${{ steps.alerts.outcome }}","save":"${{ steps.save.outcome }}","deploy":"${{ steps.deploy.outcome }}"}'
         run: python scripts/health.py --site site/data --store store
