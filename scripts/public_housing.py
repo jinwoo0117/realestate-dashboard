@@ -45,10 +45,10 @@ class NoAccess(Exception):
     """활용신청을 아직 안 했거나 승인 전."""
 
 
-def fetch(url, params, key, tries=3):
+def fetch(url, params, key, tries=6):
     full = f"{url}?{urllib.parse.urlencode({'serviceKey': key, **params})}"
-    last = None
-    for i in range(tries):
+    last, left, i = None, tries, 0
+    while left > 0:
         try:
             with urllib.request.urlopen(full, timeout=40) as r:
                 text = r.read().decode("utf-8", "replace")
@@ -63,7 +63,11 @@ def fetch(url, params, key, tries=3):
             last = f"HTTP {e.code}"
         except Exception as e:  # noqa: BLE001 - 끊김, 시간 초과, JSON이 아닌 응답
             last = f"{type(e).__name__}: {e}"
-        time.sleep(2 * (i + 1))
+            if "timed out" in str(e):  # 연결이 통째로 막힌 날은 오래 매달리지 않고 보충 실행에 맡겨요
+                left -= 2
+        left, i = left - 1, i + 1
+        if left > 0:
+            time.sleep(2 * i)
     raise RuntimeError(f"{url.rsplit('/', 1)[-1]} 실패: {last}")
 
 

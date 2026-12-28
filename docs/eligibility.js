@@ -54,7 +54,8 @@ function checkElig(p, m) {
   if (p.income && m.income != null) {
     const i = m.dual ? 1 : 0, size = p.solo ? 1 : m.size;
     if (m.income > incomeLimit(p.income[i], size, p.add === true)) {
-      if (p.incomeBig && m.income <= incomeLimit(p.incomeBig[i], size, false)) ask.push("소득이 작은 집 기준은 넘고, 큰 집 기준에는 들어요");
+      if (p.solo && m.size > 1) ask.push(`본인 소득만 봐요. 본인 월소득이 약 ${Math.floor(incomeLimit(p.income[i], 1, false)).toLocaleString()}만원 이하인지 확인하세요`);
+      else if (p.incomeBig && m.income <= incomeLimit(p.incomeBig[i], size, false)) ask.push("소득이 작은 집 기준은 넘고, 큰 집 기준에는 들어요");
       else if (p.add === "maybe" && m.income <= incomeLimit(p.income[i], size, true)) ask.push("소득이 기준 근처예요. 1~2인 가구는 더 높게 봐 주는지 공고에서 확인하세요");
       else no.push(`월소득이 기준(약 ${Math.floor(incomeLimit((p.incomeBig || p.income)[i], size, p.add === true)).toLocaleString()}만원)을 넘어요`);
     }

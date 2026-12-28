@@ -587,4 +587,7 @@ table.mini td:first-child { white-space: normal; padding-right: 10px; }
 .pub-elig { margin: 0 0 14px; font-size: 14px; }
 .pub-elig ul, .elig-ul { margin: 6px 0; padding-left: 18px; line-height: 1.7; }
 .pub-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin: 12px 0; align-items: start; }
+.pub-form input, .pub-form select { width: 100%; min-width: 0; }
+.pub-form .inp { min-width: 0; }
+.pub-form .f { min-width: 0; }
 .pub-checks { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 10px; }
