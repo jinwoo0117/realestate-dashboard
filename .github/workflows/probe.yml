@@ -1,0 +1,30 @@
+name: 공공주택 수집 확인 (임시)
+on:
+  push:
+    branches: [claude/project-thread-s40lc2]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/public_housing.py --store store || true
+      - if: always()
+        run: |
+          python3 - <<'P'
+          import json, os, sys
+          sys.path.insert(0, "scripts")
+          import public_housing as ph
+          k = os.environ["DATA_GO_KR_KEY"]
+          try:
+              print("DTL", json.dumps(ph.fetch("https://apis.data.go.kr/B552555/lhLeaseNoticeDtlInfo1/getLeaseNoticeDtlInfo1", {"SPL_INF_TP_CD": "063", "CCR_CNNT_SYS_DS_CD": "03", "PAN_ID": "2015122300021142", "UPP_AIS_TP_CD": "06", "AIS_TP_CD": "10"}, k), ensure_ascii=False)[:2500])
+          except Exception as e:
+              print("DTLERR", type(e).__name__, e)
+          s = json.dumps(json.load(open("store/public.json")), ensure_ascii=False)
+          for i in range(0, len(s), 5000):
+              print("JSON" + s[i:i + 5000] + "$$")
+          P
