@@ -18,12 +18,22 @@ const pctHtml = (p) => p == null ? "" : `<span class="${p >= 0 ? "up" : "down"}"
 const SERIES = ["var(--series-1)", "var(--series-2)", "var(--series-3)"];
 const cache = {};
 
+// 휴대폰 인터넷이 잠깐 끊기거나 서버가 순간 응답하지 못할 때를 위해 조금 쉬었다가 두 번 더 받아 봐요
+async function fetchData(name, waits = [700, 2000]) {
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch(`data/${name}`, { cache: "no-cache" });
+      if (!r.ok) throw Object.assign(new Error(`${name}: ${r.status}`), { gone: r.status === 404 });
+      return await r.json();
+    } catch (err) {
+      if (err.gone || i >= waits.length) throw err;
+      await new Promise(ok => setTimeout(ok, waits[i]));
+    }
+  }
+}
 async function load(name) {
   if (!cache[name]) {
-    cache[name] = fetch(`data/${name}`, { cache: "no-cache" }).then(r => {
-      if (!r.ok) throw new Error(`${name}: ${r.status}`);
-      return r.json();
-    });
+    cache[name] = fetchData(name).catch(err => { delete cache[name]; throw err; });  // 실패를 기억해 두면 인터넷이 돌아와도 계속 오류가 보여요
   }
   return cache[name];
 }
@@ -2687,7 +2697,10 @@ async function route() {
     else if (page === "c") await renderComplex(app, a, b);
     else await renderHome(app);
   } catch (err) {
-    app.innerHTML = `<section class="panel"><div class="empty">데이터를 불러오지 못했어요 (${esc(err.message)})</div></section>`;
+    console.error(err);
+    const net = err instanceof TypeError && /load failed|failed to fetch|networkerror/i.test(err.message);
+    app.innerHTML = `<section class="panel"><div class="empty">${net ? "인터넷 연결이 잠깐 끊겨 자료를 받지 못했어요" : `데이터를 불러오지 못했어요 (${esc(err.message)})`}<br><button class="btn" id="retry" style="margin-top:12px">다시 시도</button></div></section>`;
+    $("#retry").onclick = () => { app.innerHTML = `<section class="panel"><div class="empty">불러오는 중…</div></section>`; route(); };
   }
   if (page !== "c") window.scrollTo(0, 0);
 }
