@@ -33,11 +33,35 @@ const ELIG = [
   { id: "happyO", name: "행복주택 (고령자)", group: "rent", need: "senior", income: [100, 100], add: true, asset: [34500], car: true, who: "무주택 만 65세 이상", money: "소득 100%(1인 120%, 2인 110%) · 총자산 3억 4,500만 · 차 4,542만 이하", stay: "20년", src: SRC.lh("a10401020100") },
   { id: "kookmin", name: "국민임대", group: "rent", need: "adult", income: [70, 70], add: true, asset: [34500], car: true, who: "무주택세대구성원", money: "소득 70%(1인 90%, 2인 80%) · 총자산 3억 4,500만 · 차 4,542만 이하", stay: "최대 30년, 시세 60~80%", src: SRC.lh("a10401040100") },
 ];
+// 공고 이름으로만 고르는 유형. 유형 목록에는 넣지 않고, 공고와 내 조건을 견줄 때만 써요.
+const ELIG_EXTRA = [
+  { re: /전세임대\s*(Ⅰ|I)(?![ⅠI])/, name: "신혼·신생아 전세임대Ⅰ", need: "newfam", income: [70, 90], add: "maybe", asset: [34500], car: true, who: "무주택 신혼·예비신혼부부, 6세 이하 자녀가 있는 가구, 신생아 가구", money: "소득 70%(맞벌이 90%) · 총자산 3억 4,500만 · 차 4,542만 이하" },
+  { re: /청년 전세임대 1순위/, name: "청년 전세임대 1순위", need: "youth", ask: "수급자·차상위계층·한부모가족 가구의 청년만 신청할 수 있어요", who: "무주택 청년 중 생계·주거·의료급여 수급자, 차상위계층, 한부모가족 가구", money: "1순위는 위 자격으로 정해요" },
+  { re: /다자녀 전세임대/, name: "다자녀 전세임대", need: "kids2", income: [70, 70], add: "maybe", asset: [34500], car: true, who: "미성년 자녀(태아 포함)를 2명 이상 키우는 무주택 가구", money: "소득 70% 이하 · 자산은 국민임대 기준(총자산 3억 4,500만 · 차 4,542만). 2년 안에 태어난 자녀가 있는 수급자·차상위·한부모가족이 1순위" },
+  { re: /영구임대/, name: "영구임대", need: "adult", asset: [24500, 27000, 29400], car: true, ask: "수급자·국가유공자·장애인 등이 먼저예요. 일반은 소득 50%(1인 70%, 2인 60%) 이하여야 해요", who: "생계·의료급여 수급자, 국가유공자, 한부모가족, 장애인 등이 먼저이고, 일반 저소득 무주택 가구가 뒤 순위", money: "일반: 소득 50%(1인 70%, 2인 60%) · 총자산 2억 4,500만 · 차 4,542만 이하" },
+  { re: /(잔여|미분양).*(순번|선착순|동호지정)/, name: "남은 집 선착순 분양", need: "adult", ownerOk: true, ask: "남은 집을 순서대로 파는 공고예요. 집이 있어도 되는지 공고문에서 확인하세요", who: "남은 집을 순서대로 골라 계약해요", money: "소득·자산 기준은 공고문에서 확인하세요" },
+  { re: /^(?!.*(잔여|무순위|추첨|임대)).*공공분양주택/, name: "공공분양", need: "adult", ask: "청약통장 납입 횟수, 사는 지역, 면적별 소득 기준을 공고문에서 확인하세요", who: "수도권에 사는 무주택세대구성원. 일반공급 1순위는 청약통장 가입 1년, 납입 12회 이상", money: "전용 60㎡ 이하 일반공급: 소득 100%(맞벌이 140%) · 부동산 2억 1,550만 · 차 4,542만 이하. 특별공급은 유형마다 달라요" },
+  { re: /매입임대(주택)?\s*(Ⅰ|I)(?![ⅠI])/, name: "신혼·신생아 매입임대Ⅰ", need: "newfam", income: [70, 90], add: "maybe", asset: [34500], car: true, who: "무주택 신혼·예비신혼부부, 신생아 가구, 어린 자녀가 있는 가구", money: "소득 70%(맞벌이 90%) · 총자산 3억 4,500만 · 차 4,542만 이하" },
+];
+// 대상이 따로 정해졌거나 자격을 풀어 준 공고: 대표 기준과 견주면 틀릴 수 있어요
+const SPECIAL_NOTICE = /완화|철거민|기관공급|창업지원|일자리연계|장애인/;
+// 공고 → 견줄 기준 목록. 기준을 정할 수 없으면 null
+function noticeKinds(n) {
+  if (SPECIAL_NOTICE.test(n.name)) return null;
+  const x = ELIG_EXTRA.find(k => k.re.test(n.name));
+  if (x) return [x];
+  const ids = { "미리내집": [/일반주택/.test(n.name) ? "mirinae2" : "mirinae"], "장기전세": n.org === "SH" ? ["long"] : [], "든든전세": [n.org === "HUG" ? "hug" : "lhdd"], "국민임대": ["kookmin"],
+    "행복주택": /신혼희망타운/.test(n.name) ? ["happyN"] : ["happyY", "happyN", "happyO"],
+    "전세임대": /든든/.test(n.name) ? ["ddjt"] : /신혼/.test(n.name) ? ["njt2"] : /청년/.test(n.name) ? ["yjt"] : [],
+    "매입임대": /신혼.*(Ⅱ|전세형)/.test(n.name) ? ["nb2"] : /청년/.test(n.name) && !/기숙사/.test(n.name) ? ["ybuy"] : [] }[n.program] || [];
+  return ids.length ? ELIG.filter(p => ids.includes(p.id)) : null;
+}
 const NEEDS = {
+  kids2: [(m) => m.kids >= 2, "미성년 자녀가 2명 이상이어야 해요"],
   adult: [(m) => m.age >= 19, "성년(만 19세 이상)만 신청할 수 있어요"],
   newlywed: [(m) => m.marry === "engaged" || m.marry === "new", "혼인 7년 이내이거나 결혼 예정이어야 해요"],
-  married: [(m) => m.marry !== "single" || m.kid6 > 0, "신혼·혼인 가구나 어린 자녀가 있는 가구가 대상이에요"],
-  newfam: [(m) => m.marry === "engaged" || m.marry === "new" || m.kid6 > 0, "혼인 7년 이내이거나 6세 이하 자녀가 있어야 해요"],
+  married: [(m) => m.marry !== "single" || m.kid6 > 0 || m.baby, "신혼·혼인 가구나 어린 자녀가 있는 가구가 대상이에요"],
+  newfam: [(m) => m.marry === "engaged" || m.marry === "new" || m.kid6 > 0 || m.baby, "혼인 7년 이내이거나 6세 이하 자녀가 있어야 해요"],
   family: [(m) => m.marry === "engaged" || m.marry === "new" || m.baby || m.kids >= 2, "신혼부부, 신생아 가구, 다자녀 가구가 대상이에요"],
   youth: [(m) => m.age >= 19 && m.age <= 39, "만 19~39세가 대상이에요"],
   youthSingle: [(m) => m.age >= 19 && m.age <= 39 && m.marry === "single", "미혼인 만 19~39세가 대상이에요"],
@@ -46,7 +70,7 @@ const NEEDS = {
 // 내 조건 → { v: "ok"(기준 안) | "ask"(확인 필요) | "no"(기준 밖), why: [이유] }
 function checkElig(p, m) {
   const no = [], ask = [];
-  if (m.owner) no.push("집이 있으면 신청할 수 없어요");
+  if (m.owner && !p.ownerOk) no.push("집이 있으면 신청할 수 없어요");
   if (p.need && !NEEDS[p.need][0](m)) no.push(NEEDS[p.need][1]);
   if (p.seoul && !m.seoul) no.push("공고일에 서울에 살고 있어야 해요");
   if (p.clean5 && m.owned5) no.push("부부 모두 최근 5년 안에 집을 가진 적이 없어야 해요");
@@ -68,4 +92,14 @@ function checkElig(p, m) {
   if (p.income && (m.income == null || m.asset == null) && !no.length) ask.push("소득과 자산을 넣으면 더 정확해요");
   return no.length ? { v: "no", why: no } : ask.length ? { v: "ask", why: ask } : { v: "ok", why: [] };
 }
-if (typeof module !== "undefined") module.exports = { ELIG, checkElig, incomeLimit };
+// 공고 하나를 내 조건과 견줘요. 대상이 여럿이면(청년·신혼·고령자) 가장 잘 맞는 것으로 봐요.
+// n.ask: 이 공고에서만 꼭 확인할 것(public-notes.json에 적어요)
+function checkNotice(n, m) {
+  const kinds = noticeKinds(n), extra = n.ask || [];
+  if (!kinds) return { v: "ask", why: ["대상이 따로 정해진 공고라 직접 견주지 못했어요. 공고문을 확인하세요", ...extra] };
+  const order = ["ok", "ask", "no"];
+  const best = kinds.map(p => ({ p, ...checkElig(p, m) })).sort((a, b) => order.indexOf(a.v) - order.indexOf(b.v))[0];
+  if (best.v === "no") return { v: "no", why: kinds.length > 1 && !m.owner ? ["뽑는 대상 가운데 맞는 것이 없어요", ...best.why] : best.why };
+  return { v: best.v === "ok" && !extra.length ? "ok" : "ask", why: [...(kinds.length > 1 ? [`${best.p.name} 기준으로 봤어요`] : []), ...best.why, ...extra] };
+}
+if (typeof module !== "undefined") module.exports = { ELIG, checkElig, incomeLimit, noticeKinds, checkNotice };
