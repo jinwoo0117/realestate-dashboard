@@ -24,5 +24,6 @@ test("공고별 자격 요약에 출처와 원문 확인 여부가 있다", () =
     assert.ok(e.url == null || e.url.startsWith("https://"), id);
     assert.equal(typeof e.original, "boolean", id);
     assert.ok(lines(e.items), id);
+    assert.ok(e.ask == null || lines(e.ask), id);  // 내 조건과 견줄 때 꼭 확인할 것 (없어도 돼요)
   }
 });

@@ -1005,7 +1005,7 @@ async function renderApply(app) {
 
 // ------------------------------------------------------------------ 화면: 공공 전세·임대 (LH·SH·GH·HUG)
 
-const publicState = { group: "", status: "open", sido: "", org: "" };
+const publicState = { mine: false, group: "", status: "open", sido: "", org: "" };
 const PUBLIC_GROUPS = { jeonse: "전세형", rent: "월세형 임대", sale: "공공분양" };
 const PUBLIC_LINKS = [
   ["SH 공고 목록", "https://www.i-sh.co.kr/main/lay2/program/S1T294C297/www/brd/m_247/list.do?multi_itm_seq=2", "미리내집·장기전세·매입임대 (서울)"],
@@ -1045,29 +1045,19 @@ const wonRaw = (v) => v ? won(Math.round(v / 1e4)) : "-";  // 원 → 만원
 const inSido = (n, sido) => !sido || (n.region || "").includes(sido) || /전국|수도권/.test(n.region || "") || (n.name || "").includes(sido);
 
 // 공고별 요약이 없을 때: 그 유형의 대표 기준을 보여줘요
-const ELIG_EXTRA = [  // 내 조건 비교에는 넣지 않은 유형: [공고 이름 규칙, 대상, 소득·자산]
-  [/전세임대\s*(Ⅰ|I)(?![ⅠI])/, "무주택 신혼·예비신혼부부, 6세 이하 자녀가 있는 가구, 신생아 가구", "소득 70%(맞벌이 90%) · 총자산 3억 4,500만 · 차 4,542만 이하"],
-  [/청년 전세임대 1순위/, "무주택 청년 중 생계·주거·의료급여 수급자, 차상위계층, 한부모가족 가구", "1순위는 위 자격으로 정해요"],
-  [/다자녀 전세임대/, "미성년 자녀(태아 포함)를 2명 이상 키우는 무주택 가구", "소득 70% 이하 · 자산은 국민임대 기준(총자산 3억 4,500만 · 차 4,542만). 2년 안에 태어난 자녀가 있는 수급자·차상위·한부모가족이 1순위"],
-  [/영구임대/, "생계·의료급여 수급자, 국가유공자, 한부모가족, 장애인 등이 먼저이고, 일반 저소득 무주택 가구가 뒤 순위", "일반: 소득 50%(1인 70%, 2인 60%) · 총자산 2억 4,500만 · 차 4,542만 이하"],
-  [/^(?!.*(잔여|무순위|추첨|임대)).*공공분양주택/, "수도권에 사는 무주택세대구성원. 일반공급 1순위는 청약통장 가입 1년, 납입 12회 이상", "전용 60㎡ 이하 일반공급: 소득 100%(맞벌이 140%) · 부동산 2억 1,550만 · 차 4,542만 이하. 특별공급은 유형마다 달라요"],
-  [/매입임대(주택)?\s*(Ⅰ|I)(?![ⅠI])/, "무주택 신혼·예비신혼부부, 신생아 가구, 어린 자녀가 있는 가구", "소득 70%(맞벌이 90%) · 총자산 3억 4,500만 · 차 4,542만 이하"],
-];
 function typeElig(n) {
-  if (/완화|철거민|기관공급|창업지원|일자리연계/.test(n.name)) return `<div class="pub-elig"><b>신청 자격</b><div class="note">${/완화/.test(n.name) ? "소득·자산 같은 자격을 평소보다 풀어 준 공고예요." : "대상이 따로 정해진 공고예요."} 공고문에서 조건을 확인하세요.</div></div>`;
-  const x = ELIG_EXTRA.find(([re]) => re.test(n.name));
-  const ids = { "미리내집": ["mirinae"], "장기전세": n.org === "SH" ? ["long"] : [], "든든전세": [n.org === "HUG" ? "hug" : "lhdd"], "국민임대": ["kookmin"], "행복주택": /신혼희망타운/.test(n.name) ? ["happyN"] : ["happyY", "happyN", "happyO"],
-    "전세임대": /든든/.test(n.name) ? ["ddjt"] : /신혼/.test(n.name) ? ["njt2"] : /청년/.test(n.name) ? ["yjt"] : [],
-    "매입임대": /신혼.*(Ⅱ|전세형)/.test(n.name) ? ["nb2"] : /청년/.test(n.name) && !/기숙사/.test(n.name) ? ["ybuy"] : [] }[n.program] || [];
-  const ps = x ? [{ who: x[1], money: x[2] }] : ELIG.filter(p => ids.includes(p.id));
+  if (SPECIAL_NOTICE.test(n.name)) return `<div class="pub-elig"><b>신청 자격</b><div class="note">${/완화/.test(n.name) ? "소득·자산 같은 자격을 평소보다 풀어 준 공고예요." : "대상이 따로 정해진 공고예요."} 공고문에서 조건을 확인하세요.</div></div>`;
+  const ps = noticeKinds(n) || [];
   return `<div class="pub-elig"><b>신청 자격</b>${ps.length ? `<ul>${ps.map(p => `<li>${ps.length > 1 ? `<b>${esc(p.name)}</b> · ` : ""}${esc(p.who)}<br><span class="note">${esc(p.money)}</span></li>`).join("")}</ul><div class="note">이 유형의 대표 기준이에요. 이 공고만의 조건은 공고문에서 확인하세요.</div>` : `<div class="note">공고마다 조건이 달라요. 공고문에서 확인하세요.</div>`}</div>`;
 }
 const EligMe = {
   get() { try { return JSON.parse(localStorage.getItem("elig-v1")); } catch { return null; } },
   save(v) { localStorage.setItem("elig-v1", JSON.stringify(v)); },
+  full() { return { age: 32, marry: "single", size: 1, income: null, dual: false, asset: null, car: null, kids: 0, kid6: 0, kid2023: 0, baby: false, seoul: false, owner: false, owned5: false, ...(this.get() || {}) }; },
 };
-function renderElig(el) {
-  const m = { age: 32, marry: "single", size: 1, income: null, dual: false, asset: null, car: null, kids: 0, kid6: 0, kid2023: 0, baby: false, seoul: false, owner: false, owned5: false, ...(EligMe.get() || {}) }, saved = !!EligMe.get();
+const ELIG_LABEL = { ok: ["기준 안", "b-ok"], ask: ["확인 필요", "b-ask"], no: ["기준 밖", "b-no"] };
+function renderElig(el, count, onChange) {  // count: 신청해 볼 만한 공고 수, onChange: 조건이 바뀌면 목록도 다시 그려요
+  const m = EligMe.full(), saved = !!EligMe.get();
   const num = (k, label, unit, hint, step = 1) => `<label class="f"><span>${label}</span><span class="inp"><input type="number" data-k="${k}" value="${m[k] ?? ""}" min="0" step="${step}"><em>${unit}</em></span>${hint ? `<small>${hint}</small>` : ""}</label>`;
   const chk = (k, label) => `<label class="f chk"><input type="checkbox" data-k="${k}"${m[k] ? " checked" : ""}> ${label}</label>`;
   el.innerHTML = `<h2>나는 어디에 신청할 수 있을까?</h2>
@@ -1084,10 +1074,14 @@ function renderElig(el) {
       ${num("kid2023", "그중 2023.3.28 이후 출생", "명", "태아 포함")}
     </div>
     <div class="pub-checks">${chk("seoul", "서울에 살아요")}${chk("dual", "부부가 둘 다 소득이 있어요")}${chk("baby", "2년 안에 아이를 낳았어요")}${chk("owner", "나나 가족(세대원)이 집을 갖고 있어요")}${chk("owned5", "최근 5년 안에 집을 가진 적이 있어요")}</div>
+    <div id="eFit"></div>
+    <h3 class="pub-sub">유형별로 보기</h3>
     <div id="eRes"></div>
     <p class="note">'기준 안'이어도 당첨 순위와 세부 조건은 공고마다 달라요. 소득은 건강보험·국세청 자료로 다시 확인하니, 신청 전에 공고문을 꼭 보세요. 영구임대·일반 매입임대(수급자·차상위 등)와 공공분양은 조건이 복잡해서 넣지 않았어요.</p>`;
-  const LABEL = { ok: ["기준 안", "b-ok"], ask: ["확인 필요", "b-new"], no: ["기준 밖", "b-no"] };
+  const LABEL = ELIG_LABEL;
   const draw = () => {
+    $("#eFit").innerHTML = EligMe.get() ? `<div class="pub-fitbar"><span>지금 신청해 볼 만한 공고 <b>${count()}건</b></span><button type="button">공고 보기</button></div>` : "";
+    if (EligMe.get()) $("#eFit button").onclick = () => { Object.assign(publicState, { mine: true, group: "", sido: "", org: "", status: "open" }); renderPublic($("#app")).then(() => $("#pMine")?.scrollIntoView({ block: "center" })); };
     const rows = ELIG.map(p => ({ p, r: checkElig(p, m) })).sort((a, b) => ["ok", "ask", "no"].indexOf(a.r.v) - ["ok", "ask", "no"].indexOf(b.r.v));
     $("#eRes").innerHTML = rows.map(({ p, r }) => `<details class="notice"><summary><div class="n-main"><div class="n-title">${saved || EligMe.get() ? `<span class="badge ${LABEL[r.v][1]}">${LABEL[r.v][0]}</span>` : ""}<b>${esc(p.name)}</b><span class="note">${PUBLIC_GROUPS[p.group]}</span></div>
       <div class="note">${esc(EligMe.get() && r.why.length ? r.why.join(" · ") : p.who)}</div></div></summary>
@@ -1096,7 +1090,7 @@ function renderElig(el) {
   el.querySelectorAll("[data-k]").forEach(x => x.addEventListener("input", () => {
     const k = x.dataset.k;
     m[k] = x.type === "checkbox" ? x.checked : k === "marry" ? x.value : x.value === "" ? (["income", "asset", "car"].includes(k) ? null : 0) : Math.max(0, +x.value || 0);
-    EligMe.save(m); draw();
+    EligMe.save(m); onChange(); draw();
   }));
   draw();
 }
@@ -1106,7 +1100,7 @@ async function renderPublic(app) {
   const [data, notes] = await Promise.all([load("public.json"), fetch("public-notes.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null).catch(() => null)]);
   const today = LATEST.today, st = publicState, S = data.sources || {};
   // 공고를 직접 읽고 정리한 것(public-notes.json): API에 없는 SH·HUG 공고를 더하고, LH 공고에는 자격 요약을 붙여요
-  const all = [...(notes?.notices || []).map(n => ({ homes: [], ...n, read: true })), ...(data.notices || []).map(n => notes?.elig?.[n.id] ? { ...n, elig: notes.elig[n.id].items, eligFrom: notes.elig[n.id] } : n)];
+  const all = [...(notes?.notices || []).map(n => ({ homes: [], ...n, read: true })), ...(data.notices || []).map(n => notes?.elig?.[n.id] ? { ...n, elig: notes.elig[n.id].items, eligFrom: notes.elig[n.id], ask: notes.elig[n.id].ask } : n)];
   const seg = (id, items, cur) => `<div class="seg" id="${id}">${items.map(([v, l]) => `<button class="${v === cur ? "on" : ""}" data-v="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
   const orgs = [...new Set(all.map(n => n.org))].sort();
   if (st.org && !orgs.includes(st.org)) st.org = "";
@@ -1125,6 +1119,7 @@ async function renderPublic(app) {
     </div>
     <section class="panel">
       <div class="row">${seg("pGroup", [["", "전체"], ...Object.entries(PUBLIC_GROUPS)], st.group)}<span class="spacer"></span><div id="pStatusBox"></div></div>
+      <div id="pMine"></div>
       <div id="pList"></div>
       <p class="note">${srcNote}. 자격·보증금·일정은 바뀔 수 있으니 신청 전에 꼭 공고문을 확인하세요.</p>
     </section>
@@ -1141,12 +1136,19 @@ async function renderPublic(app) {
 
   const base = () => all.filter(n => inSido(n, st.sido) && (!st.org || n.org === st.org) && (!st.group || n.group === st.group));
   const draw = () => {
-    const rows = base(), isPast = (n) => publicStatus(n, today) === "past";
+    const me = EligMe.get() && EligMe.full(), fits = (n) => !me || checkNotice(n, me).v !== "no";
+    const open = base().filter(n => publicStatus(n, today) !== "past"), cnt = (v) => open.filter(n => checkNotice(n, me).v === v).length;
+    if (!me) st.mine = false;
+    $("#pMine").innerHTML = me ? `<label class="pub-mine"><input type="checkbox"${st.mine ? " checked" : ""}><span>신청해 볼 만한 공고만 보기<br><span class="note">기준 안 ${cnt("ok")}건 · 확인 필요 ${cnt("ask")}건</span></span></label>`
+      : `<button class="pub-mine" type="button">내 조건을 넣으면 신청해 볼 만한 공고만 골라 드려요</button>`;
+    $("#pMine .pub-mine").onclick = me ? null : () => $("#pElig").scrollIntoView({ behavior: "smooth" });
+    if (me) $("#pMine input").onchange = (e) => { st.mine = e.target.checked; draw(); };
+    const rows = base().filter(n => !st.mine || fits(n)), isPast = (n) => publicStatus(n, today) === "past";
     const past = rows.filter(isPast), live = rows.filter(n => !isPast(n));
     $("#pStatusBox").innerHTML = seg("pStatus", [["open", `진행 중 ${live.length}`], ["past", `최근 마감 ${past.length}`]], st.status);
     $("#pStatus").onclick = (e) => { const b = e.target.closest("button"); if (b) { st.status = b.dataset.v; draw(); } };
     const list = st.status === "past" ? past.sort((a, b) => (b.end || b.notice || "").localeCompare(a.end || a.notice || ""))
-      : live.sort((a, b) => (a.end || "9").localeCompare(b.end || "9"));  // 마감이 가까운 것부터
+      : live.sort((a, b) => (st.mine ? (checkNotice(a, me).v === "ok" ? 0 : 1) - (checkNotice(b, me).v === "ok" ? 0 : 1) : 0) || (a.end || "9").localeCompare(b.end || "9"));  // 마감이 가까운 것부터, 골라 볼 때는 '기준 안'을 먼저
     $("#pList").innerHTML = list.length ? list.map(n => {
       const s = publicStatus(n, today), url = safeUrl(n.url);
       const left = s !== "past" && n.end ? Math.round((new Date(n.end) - new Date(today)) / 864e5) : null;
@@ -1154,12 +1156,14 @@ async function renderPublic(app) {
       const steps = [["모집공고", n.notice], ["접수 시작", n.begin], ["접수 마감", n.end], ["당첨 발표", n.winner]].filter(([, v]) => v)
         .map(([l, v]) => `<div class="step ${v < today ? "done" : v === today ? "now" : ""}"><div class="k">${l}</div><div class="v">${publicDay(v, today)}</div></div>`).join("");
       const homes = n.homes.filter(h => h.name || h.addr);
+      const r = me && s !== "past" ? checkNotice(n, me) : null;
       return `<details class="notice"><summary>
-          <div class="n-main"><div class="n-title"><span class="status s-${s}">${PUBLIC_STATUS[s]}</span><b>${esc(n.name)}</b><span class="badge b-new">${esc(n.program)}</span></div>
+          <div class="n-main"><div class="n-title"><span class="status s-${s}">${PUBLIC_STATUS[s]}</span><b>${esc(n.name)}</b><span class="badge b-new">${esc(n.program)}</span>${r ? `<span class="badge ${ELIG_LABEL[r.v][1]}">${ELIG_LABEL[r.v][0]}</span>` : ""}</div>
             <div class="note">${esc(n.org)} · ${esc(n.region || "")}${n.households ? ` · ${n.households.toLocaleString()}호` : ""}${s === "soon" && publicNext(n, today) ? ` · 접수 <b>${publicDay(publicNext(n, today), today)}부터</b>` : ""}${n.end ? ` · 마감 <b class="next">${publicDay(n.end, today)}${left != null && left <= 14 ? (left === 0 ? " 오늘" : ` ${left}일 남음`) : ""}</b>` : ""}</div></div>
           ${dep.length ? `<div class="n-facts"><div><span>보증금</span><b>${wonRaw(Math.min(...dep))}${Math.max(...dep) !== Math.min(...dep) ? "~" : ""}</b></div></div>` : ""}
         </summary><div class="n-body">
           <div class="timeline">${steps}</div>
+          ${r ? `<div class="pub-fit f-${r.v}"><b>내 조건과 비교: ${ELIG_LABEL[r.v][0]}</b>${r.why.length ? `<ul>${r.why.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : " · 넣은 조건은 모두 대표 기준 안이에요"}</div>` : ""}
           ${n.elig ? `<div class="pub-elig"><b>신청 자격</b><ul>${n.elig.map(x => `<li>${esc(x)}</li>`).join("")}</ul>${n.eligFrom ? `<div class="note">정리에 쓴 자료: ${safeUrl(n.eligFrom.url) ? `<a href="${esc(n.eligFrom.url)}" target="_blank" rel="noopener">${esc(n.eligFrom.from)}</a>` : esc(n.eligFrom.from)}${n.eligFrom.original ? "" : `. 공고문 원문과는 아직 대조하지 못했으니 신청 전에 ${n.detail?.pdf ? "공고문 PDF로" : "공고문을"} 확인하세요.`}</div>` : ""}</div>` : typeElig(n)}
           ${n.detail?.times?.length ? `<details class="pub-more"><summary>접수 일시 자세히</summary><ul>${n.detail.times.map(([w, t]) => `<li>${w ? `<b>${esc(w)}</b> ` : ""}${esc(t)}</li>`).join("")}</ul></details>` : ""}
           ${n.detail?.info ? `<details class="pub-more"><summary>LH가 적은 안내사항</summary><div class="note" style="white-space:pre-line">${esc(n.detail.info)}</div></details>` : ""}
@@ -1176,7 +1180,7 @@ async function renderPublic(app) {
     if ($(id)) $(id).onclick = (e) => { const b = e.target.closest("button"); if (!b) return; st[k] = b.dataset.v; $(id).querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); draw(); };
   }
   draw();
-  renderElig($("#pElig"));
+  renderElig($("#pElig"), () => all.filter(n => publicStatus(n, today) !== "past" && checkNotice(n, EligMe.full()).v !== "no").length, draw);
 }
 
 // ------------------------------------------------------------------ 화면: 단지 상세

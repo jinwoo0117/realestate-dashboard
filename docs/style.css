@@ -596,3 +596,10 @@ table.mini td:first-child { white-space: normal; padding-right: 10px; }
 .pub-more summary::before { content: "▸ "; }
 .pub-more[open] > summary::before { content: "▾ "; }
 @media (max-width: 640px) { #pList .n-facts div { flex-direction: row; align-items: baseline; gap: 6px; } }
+.b-ask { background: color-mix(in srgb, #b7791f 16%, transparent); color: #8a5a10; }
+.pub-mine { display: inline-flex; align-items: center; gap: 8px; margin: 4px 0 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: none; color: inherit; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.pub-fit { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--chip); font-size: 14px; }
+.pub-fit ul { margin: 4px 0 0; padding-left: 18px; }
+.pub-fitbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 14px 0; padding: 12px 14px; border-radius: 10px; background: var(--chip); }
+.pub-fitbar button { flex: none; padding: 8px 12px; border: 0; border-radius: 8px; background: var(--text); color: var(--surface); font: inherit; font-size: 14px; cursor: pointer; }
+.pub-sub { margin: 14px 0 2px; font-size: 15px; }
