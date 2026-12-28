@@ -17,6 +17,7 @@ import collect  # noqa: E402
 import guard  # noqa: E402
 import health  # noqa: E402
 import news  # noqa: E402
+import public_housing as ph  # noqa: E402
 import retry  # noqa: E402
 
 C = collect.C
@@ -151,6 +152,105 @@ class Stats(unittest.TestCase):
         self.assertFalse(collect.is_market(row(kind="직거래")))
         self.assertFalse(collect.is_market(row(cancel="O")))
         self.assertTrue(collect.is_market(row()))
+
+
+class PublicHousing(unittest.TestCase):
+    LH = [{"dsSch": [{"PAGE": "1"}]}, {"resHeader": [{"SS_CODE": "Y"}], "dsList": [
+        {"PAN_ID": "1", "PAN_NM": "[정정공고]서울지역본부 든든전세주택 입주자 모집", "CNP_CD_NM": "서울특별시", "UPP_AIS_TP_NM": "주거복지",
+         "AIS_TP_CD_NM": "매입임대", "PAN_SS": "접수중", "PAN_NT_ST_DT": "2026.12.10", "CLSG_DT": "2027.01.05", "DTL_URL": "https://apply.lh.or.kr/1"},
+        {"PAN_ID": "2", "PAN_NM": "부산 행복주택 모집", "CNP_CD_NM": "부산광역시", "PAN_NT_ST_DT": "2026.12.10"},
+        {"PAN_ID": "3", "PAN_NM": "2026년 전세임대 모집", "CNP_CD_NM": "전국", "PAN_NT_ST_DT": "2026.12.10"},
+        {"PAN_ID": "4", "PAN_NM": "경기 단지내 상가 분양", "CNP_CD_NM": "경기도", "PAN_NT_ST_DT": "2026.12.10"}]}]
+    MH = [{"pblancId": "9", "pblancNm": "서울지역본부 든든전세주택 입주자 모집", "suplyInsttNm": "한국토지주택공사", "rcritPblancDe": "20261210",
+           "beginDe": "20261228", "endDe": "20270105", "hsmpNm": n, "brtcNm": "서울특별시", "signguNm": "마포구", "suplyHoCo": "10",
+           "rentGtn": "200000000", "url": "https://apply.lh.or.kr/x.do?panId=1&mi=1"} for n in ("가", "나")]
+
+    def test_lh_keeps_capital_housing_only(self):
+        got = [ph.lh_item(r) for r in ph.lh_rows(self.LH)]
+        self.assertEqual([i and i["id"] for i in got], ["lh-1", None, "lh-3", None])
+        self.assertEqual((got[0]["notice"], got[0]["end"]), ("2026-12-10", "2027-01-05"))
+        with self.assertRaises(RuntimeError):
+            ph.lh_rows({"error": "x"})
+
+    def test_lh_detail(self):
+        body = [{"dsSch": []}, {"dsSplScdl": [{"SBD_LGO_NM": "가", "ACP_DTTM": "2027.01.04 10:00 ~ 2027.01.06 17:00", "PZWR_ANC_DT": "2027.05.27"}],
+                                "dsAhflInfoNm": [{"AHFL_URL": "다운로드", "SL_PAN_AHFL_DS_CD_NM": "공고문(PDF)"}],
+                                "dsAhflInfo": [{"AHFL_URL": "https://x/1", "SL_PAN_AHFL_DS_CD_NM": "공고문(hwp)", "CMN_AHFL_NM": "a.hwpx"},
+                                               {"AHFL_URL": "https://x/2", "SL_PAN_AHFL_DS_CD_NM": "공고문(PDF)", "CMN_AHFL_NM": "a.pdf"}],
+                                "dsEtcInfo": [{"ETC_CTS": "안내", "CRC_RSN": ""}], "resHeader": [{"SS_CODE": "Y"}]}]
+        d = ph.lh_detail(body)
+        self.assertEqual((d["pdf"], d["begin"], d["winner"], d["info"]), ("https://x/2", "2027-01-04", "2027-05-27", "안내"))
+        self.assertEqual(d["times"], [["가", "2027.01.04 10:00 ~ 2027.01.06 17:00"]])
+
+    def test_lh_detail_failure_keeps_previous(self):
+        items = [{"id": "lh-1", "name": "가", "end": "2027-01-06", "codes": {"PAN_ID": "1"}}]
+        with mock.patch.object(ph, "fetch", side_effect=RuntimeError("끊김")):
+            ph.add_lh_details(items, [{"id": "lh-1", "detail": {"pdf": "u"}}], "k", "2026-12-28", [])
+        self.assertEqual(items[0]["detail"], {"pdf": "u"})
+        self.assertNotIn("codes", items[0])
+
+    def test_same_notice_is_merged(self):
+        rows = ph.merge([ph.lh_item(self.LH[1]["dsList"][0])], ph.myhome_items(self.MH, False, "서울"))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["begin"], rows[0]["households"], rows[0]["program"], rows[0]["group"]),
+                         ("2026-12-28", 20, "든든전세", "jeonse"))
+
+    def test_other_agencies_are_not_merged(self):
+        sh = [{**self.MH[0], "suplyInsttNm": "서울주택도시개발공사", "pblancNm": "제9차 장기전세주택2(미리내집) 모집"}]
+        rows = ph.merge([], ph.myhome_items(sh, False, "서울"))
+        self.assertEqual((rows[0]["org"], rows[0]["program"]), ("SH", "미리내집"))
+
+    def test_jeonse_support_has_no_repeated_count(self):
+        rows = [{"pblancId": "5", "pblancNm": "청년 전세임대 수시모집", "suplyInsttNm": "LH", "suplyHoCo": "5700", "brtcNm": "서울특별시"}]
+        got = ph.merge([], ph.myhome_items(rows, False, "서울"))[0]
+        self.assertEqual((got["homes"], got["households"]), ([], None))
+
+    def test_myhome_single_row_and_empty(self):
+        self.assertEqual(ph.myhome_rows({"response": {"body": {"totalCount": "1", "item": self.MH[0]}}}), ([self.MH[0]], 1))
+        self.assertEqual(ph.myhome_rows({"response": {"body": {"totalCount": "0"}}}), ([], 0))
+        self.assertEqual(ph.myhome_rows({"response": {"header": {"resultCode": "03", "resultMsg": "NODATA_ERROR"}}}), ([], 0))
+
+    def test_long_open_notice_is_kept(self):
+        now = ph.datetime(2026, 12, 28, 9, tzinfo=ph.KST)
+        row = {**self.MH[0], "pblancNm": "청년 전세임대 수시모집", "rcritPblancDe": "20260224", "endDe": "20261231"}
+        old = {**row, "pblancId": "8", "endDe": "20260301"}
+        with mock.patch.object(ph, "fetch", return_value={"response": {"body": {"totalCount": 2, "item": [row, old]}}}):
+            self.assertEqual([i["id"] for i in ph.collect_myhome("k", now, [])], ["mh-9"])
+
+    def test_nationwide_label_with_other_region_is_dropped(self):
+        self.assertFalse(ph.in_capital("전국", "[광주전남지역본부] 고령자 매입임대주택"))
+        self.assertTrue(ph.in_capital("전국", "장애인 자립특화형 주택 입주자 모집공고(경기도 김포시)"))
+        self.assertTrue(ph.in_capital("경기도", "광주역세권 행복주택"))
+
+    def test_correction_replaces_original(self):
+        mk = lambda i, name, day: {"id": f"lh-{i}", "name": name, "notice": day, "end": None, "url": ""}  # noqa: E731
+        rows = ph.merge([mk(1, "[정정공고]수원 행복주택 모집", "2026-12-22"), mk(2, "수원 행복주택 모집", "2026-12-18"),
+                         mk(3, "과천 신혼희망타운 행복주택 모집", "2026-12-16")], [])
+        self.assertEqual([r["id"] for r in rows], ["lh-1", "lh-3"])
+        self.assertEqual((rows[1]["program"], rows[1]["group"]), ("행복주택", "rent"))
+
+    def test_news_about_same_recruitment_is_grouped(self):
+        titles = ["HUG, 든든전세주택 900호 모집", "HUG 든든전세 900가구 모집", "SH, 미리내집 86세대 공급", "서울시 미리내집 823세대 모집"]
+        got = ph.group_news([{"title": t} for t in titles])
+        self.assertEqual([i["more"] for i in got], [1, 0, 0])
+
+    def run_main(self, tmp, lh):
+        with mock.patch.object(ph, "collect_lh", lh), mock.patch.object(ph, "fetch", side_effect=ph.NoAccess("HTTP 403")), mock.patch.object(ph, "collect_myhome", side_effect=ph.NoAccess("HTTP 403")), \
+                mock.patch.object(ph, "collect_news", return_value=[]), mock.patch.dict("os.environ", {"DATA_GO_KR_KEY": "k"}), \
+                mock.patch.object(sys, "argv", ["x", "--store", tmp]), contextlib.redirect_stdout(io.StringIO()):
+            ph.main()
+        return json.loads((Path(tmp) / "public.json").read_text(encoding="utf-8"))
+
+    def test_failure_keeps_old_and_noaccess_is_quiet(self):
+        future = (dt.date.today() + dt.timedelta(days=9)).isoformat()
+        item = {**ph.lh_item(self.LH[1]["dsList"][0]), "end": future}
+        with tempfile.TemporaryDirectory() as tmp:
+            d = self.run_main(tmp, mock.Mock(return_value=[item]))
+            self.assertEqual((d["lh"]["status"], d["myhome"]["status"]), ("ok", "noaccess"))
+            with self.assertRaises(SystemExit):
+                self.run_main(tmp, mock.Mock(side_effect=RuntimeError("끊김")))
+            d = json.loads((Path(tmp) / "public.json").read_text(encoding="utf-8"))
+            self.assertEqual((d["lh"]["status"], len(d["lh"]["items"])), ("error", 1))
 
 
 class Safety(unittest.TestCase):

@@ -573,3 +573,23 @@ table.mini td:first-child { white-space: normal; padding-right: 10px; }
 @media (min-width: 701px) { #trT td, #trT th, #rTbl td, #rTbl th { padding-left: 4px; padding-right: 4px; } }
 @media (max-width: 860px) { .map-layout { grid-template-columns: minmax(0, 1fr); } .map-layout > * { min-width: 0; } }
 @media (max-width: 600px) { .kv4 { grid-template-columns: 1fr 1fr; } }
+
+/* 공공 전세·임대 */
+.pub-links { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 10px 0; }
+.pub-links a { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; text-decoration: none; color: var(--text); }
+.pub-links a:hover { background: var(--bg); }
+.pub-links span { font-size: 12px; color: var(--muted); }
+.pub-news { list-style: none; margin: 0; padding: 0; }
+.pub-news li { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.pub-news .note { display: block; margin-top: 2px; }
+.pub-kinds dt { font-weight: 600; margin-top: 12px; }
+.pub-kinds dd { margin: 2px 0 0; color: var(--muted); font-size: 14px; }
+.pub-elig { margin: 0 0 14px; font-size: 14px; }
+.pub-elig ul, .elig-ul { margin: 6px 0; padding-left: 18px; line-height: 1.7; }
+.pub-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin: 12px 0; align-items: start; }
+.pub-form input, .pub-form select { width: 100%; min-width: 0; }
+.pub-form .inp { min-width: 0; }
+.pub-form .f { min-width: 0; }
+.pub-checks { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 10px; }
+.pub-more { margin: 0 0 10px; font-size: 14px; }
+.pub-more summary { cursor: pointer; color: var(--muted); }

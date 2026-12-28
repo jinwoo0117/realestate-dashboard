@@ -11,12 +11,12 @@ from pathlib import Path
 API = "https://api.github.com"
 TITLE = "집봄 자동 수집 점검"
 KST = dt.timezone(dt.timedelta(hours=9))
-STEP_NAMES = {"store": "보관 자료 내려받기", "trades": "실거래가 수집", "apply": "청약 공고", "rent": "전월세 수집", "news": "뉴스·금리", "history": "긴 집값 역사",
+STEP_NAMES = {"store": "보관 자료 내려받기", "trades": "실거래가 수집", "apply": "청약 공고", "public": "공공주택 공고(LH·마이홈)", "rent": "전월세 수집", "news": "뉴스·금리", "history": "긴 집값 역사",
               "schools": "학교 정보", "supply": "지역 수급(KOSIS)", "geo": "역·단지 위치(OSM)", "geocode": "단지 주소 위치(카카오)",
               "build": "화면용 집계", "alerts": "관심 알림", "save": "자료 저장", "deploy": "사이트 배포"}
 
 
-RETRIED = {"trades", "apply", "rent", "news", "geocode"}  # 보충 실행이 다시 받는 단계
+RETRIED = {"trades", "apply", "public", "rent", "news", "geocode"}  # 보충 실행이 다시 받는 단계
 
 
 def can_wait(outcomes, others, will_retry):
