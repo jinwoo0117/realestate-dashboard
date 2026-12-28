@@ -1,0 +1,40 @@
+name: 공공주택 수집 확인 (임시)
+on:
+  push:
+    branches: [claude/project-thread-s40lc2]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+        run: python3 scripts/public_housing.py --store store || true
+      - if: always()
+        env:
+          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+        run: |
+          python3 - <<'P'
+          import json, sys
+          sys.path.insert(0, "scripts")
+          import public_housing as ph
+          d = json.load(open("store/public.json"))
+          print({k: (v["status"], len(v["items"])) for k, v in d.items()})
+          rows = ph.merge(d["lh"]["items"], d["myhome"]["items"])
+          import os
+          k = os.environ["DATA_GO_KR_KEY"]
+          for u, p in ((ph.LH, {"PG_SZ": 2, "PAGE": 1, "UPP_AIS_TP_CD": "13", "PAN_NT_ST_DT": "2026.10.01", "CLSG_DT": "2027.03.31"}),
+                       (ph.MYHOME + "/rsdtRcritNtcList", {"brtcCode": "11", "numOfRows": 2, "pageNo": 1}),
+                       (ph.MYHOME + "/ltRsdtRcritNtcList", {"brtcCode": "41", "numOfRows": 2, "pageNo": 1})):
+              try:
+                  print("RAW", json.dumps(ph.fetch(u, p, k), ensure_ascii=False)[:3000])
+              except Exception as e:
+                  print("RAWERR", type(e).__name__, e)
+          for i in rows[:200]:
+              print(i["from"], i["org"], i["group"], i["program"], i["notice"], i.get("begin"), i["end"], i.get("state"), i["region"], i["name"], i["homes"][:1], (i["url"] or "")[:90])
+          for i in d["news"]["items"][:3]:
+              print("NEWS", i["date"], i["source"], i["title"])
+          P
