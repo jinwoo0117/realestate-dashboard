@@ -27,6 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from collect import C, KST, is_market, last_trade_day, load_month, months_back, stored_months  # noqa: E402
+import public_housing  # noqa: E402
 from regions import LEGACY, all_regions, sido_of  # noqa: E402
 
 PYEONG = 3.3058
@@ -95,6 +96,22 @@ def build_apply(store, out, regions_out, today):
         rows.append(n)
     rows.sort(key=lambda n: (n.get("dates", {}).get("notice") or ""), reverse=True)
     dump(out / "apply.json", {"updatedAt": src.get("updatedAt"), "today": today, "notices": rows})
+
+
+def build_public(store, out, today):
+    """공공주택 공고: LH와 마이홈에 겹친 공고를 합치고 지역 코드를 붙인다."""
+    p = store / "public.json"
+    if not p.exists():
+        dump(out / "public.json", {"today": today, "sources": {}, "notices": [], "news": []})
+        return
+    src = json.loads(p.read_text(encoding="utf-8"))
+    get = lambda k: src.get(k) or {"status": None, "updatedAt": None, "items": []}  # noqa: E731
+    rows = public_housing.merge(get("lh")["items"], get("myhome")["items"])
+    for n in rows:
+        found = {match_sgg(h.get("addr"), s) for h in n["homes"] for s in ("서울", "경기", "인천") if s in (h.get("addr") or "")[:4]}
+        n["sggs"] = sorted(found - {None})
+    dump(out / "public.json", {"today": today, "notices": rows, "news": get("news")["items"],
+                               "sources": {k: {"status": get(k)["status"], "updatedAt": get(k)["updatedAt"]} for k in ("lh", "myhome", "news")}})
 
 
 def main():
@@ -361,6 +378,7 @@ def main():
                                     lambda u: None if complexes[u[0]]["sgg"] in LEGACY else complexes[u[0]]["sgg"],
                                     today_d, lambda sgg: (sgg, sido_of(sgg), "수도권"), bucket_of)})
     build_apply(store, out, regions_out, today)
+    build_public(store, out, today)
     if (store / "news.json").exists():
         news = json.loads((store / "news.json").read_text(encoding="utf-8"))
         news.pop("log", None)

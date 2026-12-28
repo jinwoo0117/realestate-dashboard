@@ -1003,6 +1003,109 @@ async function renderApply(app) {
   });
 }
 
+// ------------------------------------------------------------------ 화면: 공공 전세·임대 (LH·SH·GH·HUG)
+
+const publicState = { group: "jeonse", status: "open", sido: "", org: "" };
+const PUBLIC_GROUPS = { jeonse: "전세형", rent: "월세형 임대", sale: "공공분양" };
+const PUBLIC_LINKS = [
+  ["SH 공고 목록", "https://www.i-sh.co.kr/main/lay2/program/S1T294C297/www/brd/m_247/list.do?multi_itm_seq=2", "미리내집·장기전세·매입임대 (서울)"],
+  ["SH 장기전세 공급 계획", "https://www.i-sh.co.kr/main/lay2/S1T243C1043/contents.do", "앞으로 나올 단지"],
+  ["HUG 든든전세 공지", "https://www.khug.or.kr/jeonse/web/s07/s070301.jsp", "HUG가 직접 모집하는 든든전세"],
+  ["LH 청약플러스", "https://apply.lh.or.kr", "LH 공고문·신청"],
+  ["GH 청약센터", "https://apply.gh.or.kr", "경기주택도시공사 공고·신청"],
+  ["마이홈포털", "https://www.myhome.go.kr", "전국 공공주택 공고·자가진단"],
+];
+const PUBLIC_KINDS = [
+  ["든든전세", "HUG나 LH가 빌라·오피스텔 같은 집을 확보해 전세로 빌려줘요. 집주인이 공공기관이라 보증금을 떼일 걱정이 적어요."],
+  ["미리내집", "서울시와 SH가 무주택 신혼부부(결혼 예정 포함)에게 주변보다 싼 전세로 빌려줘요. 공고에서는 '장기전세주택2'라고도 불러요."],
+  ["장기전세", "SH 등이 주변 시세보다 싸게 오래 빌려주는 전세예요. 신혼부부가 아니어도 신청할 수 있는 공고가 있어요."],
+  ["전세임대", "내가 살 집을 직접 찾으면, LH가 집주인과 전세 계약을 맺고 나에게 다시 빌려줘요."],
+  ["행복주택·국민임대·통합공공임대", "보증금과 월세를 함께 내는 공공임대예요. 보증금을 올리고 월세를 낮출 수 있는 곳이 많아요."],
+  ["공공분양·신혼희망타운", "빌리는 게 아니라 사는 집이에요. 청약홈 공고와 겹칠 수 있어요."],
+];
+function publicStatus(n, today) {
+  if (n.end && today > n.end) return "past";
+  if (/마감|발표|완료/.test(n.state || "") && !(n.end && today <= n.end)) return "past";
+  if (n.begin && today < n.begin) return "soon";
+  if (n.begin || /접수중/.test(n.state || "")) return "open";
+  return "notice";  // 접수 시작일을 모르는 공고
+}
+const PUBLIC_STATUS = { ...STATUS_NAME, notice: "공고 중", past: "마감" };
+const safeUrl = (u) => /^https?:\/\//.test(u || "") ? u : null;
+const wonRaw = (v) => v ? won(Math.round(v / 1e4)) : "-";  // 원 → 만원
+const inSido = (n, sido) => !sido || (n.region || "").includes(sido) || /전국|수도권/.test(n.region || "") || (n.name || "").includes(sido);
+
+async function renderPublic(app) {
+  app.innerHTML = `<section class="panel"><div class="empty">불러오는 중…</div></section>`;
+  const data = await load("public.json");
+  const today = LATEST.today, st = publicState, all = data.notices || [], S = data.sources || {};
+  const seg = (id, items, cur) => `<div class="seg" id="${id}">${items.map(([v, l]) => `<button class="${v === cur ? "on" : ""}" data-v="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
+  const orgs = [...new Set(all.map(n => n.org))].sort();
+  if (st.org && !orgs.includes(st.org)) st.org = "";
+  const srcNote = [["lh", "LH"], ["myhome", "마이홈"]].map(([k, l]) => {
+    const s = S[k] || {};
+    if (s.status === "ok") return `${l} ${s.updatedAt} 수집`;
+    if (s.status === "noaccess") return `${l}: 공공데이터포털 활용신청 전이거나 승인 대기 중이에요`;
+    if (s.status === "error") return `${l}: 마지막 수집 실패${s.updatedAt ? ` (${s.updatedAt} 자료)` : ""}`;
+    return `${l}: 아직 수집 전이에요`;
+  }).join(" · ");
+
+  app.innerHTML = `
+    <div class="row">
+      ${seg("pSido", [["", "수도권"], ["서울", "서울"], ["경기", "경기"], ["인천", "인천"]], st.sido)}
+      ${orgs.length > 1 ? seg("pOrg", [["", "모든 기관"], ...orgs.map(o => [o, o])], st.org) : ""}
+    </div>
+    <section class="panel">
+      <div class="row">${seg("pGroup", [["", "전체"], ...Object.entries(PUBLIC_GROUPS)], st.group)}<span class="spacer"></span><div id="pStatusBox"></div></div>
+      <div id="pList"></div>
+      <p class="note">${srcNote}. 자격·보증금·일정은 바뀔 수 있으니 신청 전에 꼭 공고문을 확인하세요.</p>
+    </section>
+    <section class="panel">
+      <h2>SH 미리내집·HUG 든든전세 소식</h2>
+      <p class="note" style="margin-top:-6px">SH와 HUG는 공고 목록을 주는 공식 API가 없어서, 모집 기사를 모아 보여줘요. 기사는 공고보다 늦거나 빠질 수 있으니 아래 공식 페이지도 함께 확인하세요.</p>
+      <div class="pub-links">${PUBLIC_LINKS.map(([t, u, d]) => `<a href="${u}" target="_blank" rel="noopener"><b>${t}</b><span>${d}</span></a>`).join("")}</div>
+      <div id="pNews"></div>
+      <p class="note">출처: Google 뉴스 검색${S.news?.updatedAt ? ` · ${S.news.updatedAt} 수집` : ""}</p>
+    </section>
+    <section class="panel"><h2>이름이 헷갈릴 때</h2><dl class="pub-kinds">${PUBLIC_KINDS.map(([t, d]) => `<dt>${t}</dt><dd>${d}</dd>`).join("")}</dl>
+      <p class="note">소득·자산·나이 조건은 공고마다 달라요.</p></section>`;
+
+  const base = () => all.filter(n => inSido(n, st.sido) && (!st.org || n.org === st.org) && (!st.group || n.group === st.group));
+  const draw = () => {
+    const rows = base(), isPast = (n) => publicStatus(n, today) === "past";
+    const past = rows.filter(isPast), live = rows.filter(n => !isPast(n));
+    $("#pStatusBox").innerHTML = seg("pStatus", [["open", `진행 중 ${live.length}`], ["past", `최근 마감 ${past.length}`]], st.status);
+    $("#pStatus").onclick = (e) => { const b = e.target.closest("button"); if (b) { st.status = b.dataset.v; draw(); } };
+    const list = st.status === "past" ? past.sort((a, b) => (b.end || b.notice || "").localeCompare(a.end || a.notice || ""))
+      : live.sort((a, b) => (a.end || "9").localeCompare(b.end || "9"));  // 마감이 가까운 것부터
+    $("#pList").innerHTML = list.length ? list.map(n => {
+      const s = publicStatus(n, today), url = safeUrl(n.url);
+      const left = s !== "past" && n.end ? Math.round((new Date(n.end) - new Date(today)) / 864e5) : null;
+      const dep = n.homes.map(h => h.deposit).filter(Boolean);
+      const steps = [["모집공고", n.notice], ["접수 시작", n.begin], ["접수 마감", n.end], ["당첨 발표", n.winner]].filter(([, v]) => v)
+        .map(([l, v]) => `<div class="step ${v < today ? "done" : v === today ? "now" : ""}"><div class="k">${l}</div><div class="v">${fmtDate(v)}</div></div>`).join("");
+      const homes = n.homes.filter(h => h.name || h.addr);
+      return `<details class="notice"><summary>
+          <div class="n-main"><div class="n-title"><span class="status s-${s}">${PUBLIC_STATUS[s]}</span><b>${esc(n.name)}</b><span class="badge b-new">${esc(n.program)}</span></div>
+            <div class="note">${esc(n.org)} · ${esc(n.region || "")}${n.households ? ` · ${n.households.toLocaleString()}호` : ""}${n.end ? ` · 마감 <b class="next">${fmtDate(n.end)}${left != null && left <= 14 ? (left === 0 ? " 오늘" : ` ${left}일 남음`) : ""}</b>` : ""}</div></div>
+          ${dep.length ? `<div class="n-facts"><div><span>보증금</span><b>${wonRaw(Math.min(...dep))}${Math.max(...dep) !== Math.min(...dep) ? "~" : ""}</b></div></div>` : ""}
+        </summary><div class="n-body">
+          <div class="timeline">${steps}</div>
+          ${homes.length ? `<div class="tbl-wrap"><table><tr><th>단지·주소</th><th class="num">공급</th><th class="num">보증금</th><th class="num">월세</th></tr>${homes.slice(0, 50).map(h =>
+            `<tr><td>${esc(h.name || "")} <span class="note">${esc(h.addr || "")}</span></td><td class="num">${h.count ? `${h.count.toLocaleString()}호` : "-"}</td><td class="num">${wonRaw(h.deposit)}</td><td class="num">${h.monthly ? `${Math.round(h.monthly).toLocaleString()}원` : "-"}</td></tr>`).join("")}</table></div>` : ""}
+          <div class="note">${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">공고문 보기</a> · ` : ""}출처: ${esc(n.from)}</div>
+        </div></details>`;
+    }).join("") : `<div class="empty">${all.length ? "조건에 맞는 공고가 없어요" : "아직 받은 공고가 없어요. 다음 자동 수집 뒤에 보여요."}</div>`;
+    $("#pList").querySelectorAll("table").forEach(cardTable);
+  };
+  const N = (data.news || []).slice(0, 15);
+  $("#pNews").innerHTML = N.length ? `<ul class="pub-news">${N.map(i => `<li><a href="${esc(safeUrl(i.link) || "#/public")}" target="_blank" rel="noopener">${esc(i.title)}</a><span class="note">${esc(i.source || "")} · ${fmtDate(i.date)}</span></li>`).join("")}</ul>` : `<div class="empty">아직 모은 소식이 없어요</div>`;
+  for (const [id, k] of [["#pSido", "sido"], ["#pOrg", "org"], ["#pGroup", "group"]]) {
+    if ($(id)) $(id).onclick = (e) => { const b = e.target.closest("button"); if (!b) return; st[k] = b.dataset.v; $(id).querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); draw(); };
+  }
+  draw();
+}
+
 // ------------------------------------------------------------------ 화면: 단지 상세
 
 const PYEONG_NOTE = "평은 전용면적(집 안쪽 넓이) 기준이에요. 흔히 말하는 '25평형, 34평형'은 계단·복도 같은 공용면적까지 더한 크기라 더 커요. 보통 전용 59㎡가 24~25평형, 84㎡가 33~34평형이에요.";
@@ -1461,7 +1564,7 @@ function renderGuide(app) {
       ${item("청약 가점", "무주택 기간(32점), 부양가족(35점), 통장 가입 기간(17점)을 주택공급규칙 표대로 계산해요. 배우자 통장은 50%를 최대 3점까지 더해요. 실제 자격은 청약홈에서 확인하세요.")}
       ${item("월세 갱신", "계약갱신청구권으로 갱신할 때 올릴 수 있는 한도는 5%예요. 보증금과 월세를 함께 비교할 때는 전월세 전환율(기준금리 + 2%p, 최대 10%)로 환산해요. 지자체 조례로 상한이 더 낮을 수 있어요.")}
     </section>
-    <section class="panel"><h2>출처</h2><p class="note" style="font-size:13px">국토교통부 아파트 매매 실거래가(공공데이터포털) · 한국부동산원 청약홈 분양정보·경쟁률(공공데이터포털) · 한국은행 경제통계시스템(기준금리, 주담대 금리, 원/달러 환율, 소비자물가지수) · 국토교통부·정책브리핑 보도자료 · Google 뉴스 검색 결과(제목·링크) · 지도 경계: 통계청 SGIS(공공누리 제1유형), vuski/admdongkor(CC BY 4.0)</p></section>`;
+    <section class="panel"><h2>출처</h2><p class="note" style="font-size:13px">국토교통부 아파트 매매 실거래가(공공데이터포털) · 한국부동산원 청약홈 분양정보·경쟁률(공공데이터포털) · LH 분양임대공고문·국토교통부 마이홈포털 모집공고(공공데이터포털) · 한국은행 경제통계시스템(기준금리, 주담대 금리, 원/달러 환율, 소비자물가지수) · 국토교통부·정책브리핑 보도자료 · Google 뉴스 검색 결과(제목·링크) · 지도 경계: 통계청 SGIS(공공누리 제1유형), vuski/admdongkor(CC BY 4.0)</p></section>`;
 }
 
 // ------------------------------------------------------------------ 화면: 월세 갱신 계산기
@@ -1961,7 +2064,7 @@ function dealChart(el, sale, rent, years) {
 const NAV_GROUPS = {
   home: [["home", "#/", "홈"], ["watch", "#/watch", "관심 목록"], ["guide", "#/guide", "기준 안내"]],
   market: [["trades", "#/trades", "실거래"], ["regions", "#/regions", "지역 지도"], ["map", "#/map", "단지 지도"], ["explore", "#/explore", "지역 탐색"], ["top", "#/top", "랭킹"], ["ranking", "#/ranking", "고점 대비 하락"]],
-  apply: [["apply", "#/apply", "청약 일정·경쟁률"]],
+  apply: [["apply", "#/apply", "청약 일정·경쟁률"], ["public", "#/public", "공공 전세·임대"]],
   mine: [["money", "#/money", "자금·대출 계산"], ["policy", "#/policy", "정책 대출"], ["rent", "#/rent", "전월세 갱신"], ["schools", "#/schools", "학교"], ["terms", "#/terms", "용어 사전"]],
   news: [["news", "#/news", "뉴스·정책"], ["reg", "#/reg", "규제 지역"], ["eras", "#/eras", "정권별 집값"]],
 };
@@ -2488,6 +2591,7 @@ async function route() {
   try {
     if (page === "watch") await renderWatch(app);
     else if (page === "apply") await renderApply(app);
+    else if (page === "public") await renderPublic(app);
     else if (page === "news") await renderNews(app);
     else if (page === "money") await renderMoney(app, a, b);
     else if (page === "rent") await renderRent(app);
