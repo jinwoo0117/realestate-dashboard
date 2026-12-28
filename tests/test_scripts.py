@@ -188,6 +188,13 @@ class PublicHousing(unittest.TestCase):
         self.assertEqual(ph.myhome_rows({"response": {"body": {"totalCount": "0"}}}), ([], 0))
         self.assertEqual(ph.myhome_rows({"response": {"header": {"resultCode": "03", "resultMsg": "NODATA_ERROR"}}}), ([], 0))
 
+    def test_long_open_notice_is_kept(self):
+        now = ph.datetime(2026, 12, 28, 9, tzinfo=ph.KST)
+        row = {**self.MH[0], "pblancNm": "청년 전세임대 수시모집", "rcritPblancDe": "20260224", "endDe": "20261231"}
+        old = {**row, "pblancId": "8", "endDe": "20260301"}
+        with mock.patch.object(ph, "fetch", return_value={"response": {"body": {"totalCount": 2, "item": [row, old]}}}):
+            self.assertEqual([i["id"] for i in ph.collect_myhome("k", now, [])], ["mh-9"])
+
     def test_nationwide_label_with_other_region_is_dropped(self):
         self.assertFalse(ph.in_capital("전국", "[광주전남지역본부] 고령자 매입임대주택"))
         self.assertTrue(ph.in_capital("전국", "장애인 자립특화형 주택 입주자 모집공고(경기도 김포시)"))

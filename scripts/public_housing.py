@@ -198,7 +198,9 @@ def collect_myhome(key, now, log):
                     log.append(f"마이홈 {kind} 필드: {', '.join(got[0])}")
                 if not got or len(rows) >= total:
                     break
-            items = [i for i in myhome_items(rows, kind == "sale", sido) if (i["notice"] or "9") >= since.strftime("%Y-%m-%d")]
+            # 전세임대 수시모집처럼 오래전에 공고했어도 아직 접수 중이면 남긴다
+            items = [i for i in myhome_items(rows, kind == "sale", sido)
+                     if (i["notice"] or "9") >= since.strftime("%Y-%m-%d") or (i["end"] or "") >= now.strftime("%Y-%m-%d")]
             for it in items:
                 prev = out.get(it["id"])
                 if prev:  # 여러 시도에 걸친 공고
