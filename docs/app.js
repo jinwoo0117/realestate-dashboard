@@ -1042,6 +1042,7 @@ const ELIG_EXTRA = [  // 내 조건 비교에는 넣지 않은 유형: [공고 �
   [/매입임대(주택)?\s*(Ⅰ|I)(?![ⅠI])/, "무주택 신혼·예비신혼부부, 신생아 가구, 어린 자녀가 있는 가구", "소득 70%(맞벌이 90%) · 총자산 3억 4,500만 · 차 4,542만 이하"],
 ];
 function typeElig(n) {
+  if (/완화|철거민|기관공급|창업지원|일자리연계/.test(n.name)) return `<div class="pub-elig"><b>신청 자격</b><div class="note">${/완화/.test(n.name) ? "소득·자산 같은 자격을 평소보다 풀어 준 공고예요." : "대상이 따로 정해진 공고예요."} 공고문에서 조건을 확인하세요.</div></div>`;
   const x = ELIG_EXTRA.find(([re]) => re.test(n.name));
   const ids = { "미리내집": ["mirinae"], "장기전세": n.org === "SH" ? ["long"] : [], "든든전세": [n.org === "HUG" ? "hug" : "lhdd"], "국민임대": ["kookmin"], "행복주택": ["happyY", "happyN", "happyO"],
     "전세임대": /든든/.test(n.name) ? ["ddjt"] : /신혼/.test(n.name) ? ["njt2"] : /청년/.test(n.name) ? ["yjt"] : [],
