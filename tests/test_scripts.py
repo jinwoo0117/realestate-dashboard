@@ -183,6 +183,11 @@ class PublicHousing(unittest.TestCase):
         rows = ph.merge([], ph.myhome_items(sh, False, "서울"))
         self.assertEqual((rows[0]["org"], rows[0]["program"]), ("SH", "미리내집"))
 
+    def test_jeonse_support_has_no_repeated_count(self):
+        rows = [{"pblancId": "5", "pblancNm": "청년 전세임대 수시모집", "suplyInsttNm": "LH", "suplyHoCo": "5700", "brtcNm": "서울특별시"}]
+        got = ph.merge([], ph.myhome_items(rows, False, "서울"))[0]
+        self.assertEqual((got["homes"], got["households"]), ([], None))
+
     def test_myhome_single_row_and_empty(self):
         self.assertEqual(ph.myhome_rows({"response": {"body": {"totalCount": "1", "item": self.MH[0]}}}), ([self.MH[0]], 1))
         self.assertEqual(ph.myhome_rows({"response": {"body": {"totalCount": "0"}}}), ([], 0))

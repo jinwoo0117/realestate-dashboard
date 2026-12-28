@@ -335,6 +335,8 @@ def merge(lh, myhome):
     out = drop_corrected(out)
     for i in out:
         i["program"], i["group"] = program_of(i)
+        if i["program"] == "전세임대":  # 살 집을 직접 찾는 방식이라 단지가 없고, 전국 물량이 시도마다 되풀이돼 적혀 있다
+            i["homes"] = []
         counts = [h["count"] for h in i["homes"] if h.get("count")]
         i["households"] = round(sum(counts)) if counts else None
     out.sort(key=lambda i: i.get("notice") or "", reverse=True)
