@@ -231,6 +231,21 @@ def collect_news(log):
     return out
 
 
+def group_news(items):
+    """같은 모집을 다룬 기사는 최신 하나만 남기고 몇 건인지 적는다 (사업 이름과 모집 가구 수가 같으면 같은 모집)."""
+    out, seen = [], {}
+    for i in items:
+        prog = NEWS_PROGRAM.search(i["title"])
+        count = re.search(r"([\d,]+)\s?(?:가구|세대|호|채)", i["title"])
+        key = (re.sub(r"\s", "", prog.group(0)), count.group(1).replace(",", "")) if prog and count else news.norm(i["title"])
+        if key in seen:
+            seen[key]["more"] += 1
+        else:
+            seen[key] = {**i, "more": 0}
+            out.append(seen[key])
+    return out
+
+
 # ---- 합치기 (build.py가 불러 써요) ----
 
 PROGRAMS = [  # 위에서부터 먼저 맞는 것 하나: (이름, 묶음, 규칙)

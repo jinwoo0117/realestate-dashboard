@@ -187,6 +187,11 @@ class PublicHousing(unittest.TestCase):
         self.assertEqual(ph.myhome_rows({"response": {"body": {"totalCount": "1", "item": self.MH[0]}}}), ([self.MH[0]], 1))
         self.assertEqual(ph.myhome_rows({"response": {"body": {"totalCount": "0"}}}), ([], 0))
 
+    def test_news_about_same_recruitment_is_grouped(self):
+        titles = ["HUG, 든든전세주택 900호 모집", "HUG 든든전세 900가구 모집", "SH, 미리내집 86세대 공급", "서울시 미리내집 823세대 모집"]
+        got = ph.group_news([{"title": t} for t in titles])
+        self.assertEqual([i["more"] for i in got], [1, 0, 0])
+
     def run_main(self, tmp, lh):
         with mock.patch.object(ph, "collect_lh", lh), mock.patch.object(ph, "collect_myhome", side_effect=ph.NoAccess("HTTP 403")), \
                 mock.patch.object(ph, "collect_news", return_value=[]), mock.patch.dict("os.environ", {"DATA_GO_KR_KEY": "k"}), \

@@ -1099,7 +1099,7 @@ async function renderPublic(app) {
     $("#pList").querySelectorAll("table").forEach(cardTable);
   };
   const N = (data.news || []).slice(0, 15);
-  $("#pNews").innerHTML = N.length ? `<ul class="pub-news">${N.map(i => `<li><a href="${esc(safeUrl(i.link) || "#/public")}" target="_blank" rel="noopener">${esc(i.title)}</a><span class="note">${esc(i.source || "")} · ${fmtDate(i.date)}</span></li>`).join("")}</ul>` : `<div class="empty">아직 모은 소식이 없어요</div>`;
+  $("#pNews").innerHTML = N.length ? `<ul class="pub-news">${N.map(i => `<li><a href="${esc(safeUrl(i.link) || "#/public")}" target="_blank" rel="noopener">${esc(i.title)}</a><span class="note">${esc(i.source || "")} · ${fmtDate(i.date)}${i.more ? ` · 비슷한 기사 ${i.more}건 더` : ""}</span></li>`).join("")}</ul>` : `<div class="empty">아직 모은 소식이 없어요</div>`;
   for (const [id, k] of [["#pSido", "sido"], ["#pOrg", "org"], ["#pGroup", "group"]]) {
     if ($(id)) $(id).onclick = (e) => { const b = e.target.closest("button"); if (!b) return; st[k] = b.dataset.v; $(id).querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); draw(); };
   }

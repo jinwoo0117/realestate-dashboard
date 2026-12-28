@@ -110,7 +110,7 @@ def build_public(store, out, today):
     for n in rows:
         found = {match_sgg(h.get("addr"), s) for h in n["homes"] for s in ("서울", "경기", "인천") if s in (h.get("addr") or "")[:4]}
         n["sggs"] = sorted(found - {None})
-    dump(out / "public.json", {"today": today, "notices": rows, "news": get("news")["items"],
+    dump(out / "public.json", {"today": today, "notices": rows, "news": public_housing.group_news(get("news")["items"]),
                                "sources": {k: {"status": get(k)["status"], "updatedAt": get(k)["updatedAt"]} for k in ("lh", "myhome", "news")}})
 
 
