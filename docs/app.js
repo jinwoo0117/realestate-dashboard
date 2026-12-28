@@ -1005,7 +1005,7 @@ async function renderApply(app) {
 
 // ------------------------------------------------------------------ 화면: 공공 전세·임대 (LH·SH·GH·HUG)
 
-const publicState = { group: "jeonse", status: "open", sido: "", org: "" };
+const publicState = { group: "", status: "open", sido: "", org: "" };
 const PUBLIC_GROUPS = { jeonse: "전세형", rent: "월세형 임대", sale: "공공분양" };
 const PUBLIC_LINKS = [
   ["SH 공고 목록", "https://www.i-sh.co.kr/main/lay2/program/S1T294C297/www/brd/m_247/list.do?multi_itm_seq=2", "미리내집·장기전세·매입임대 (서울)"],
@@ -1023,8 +1023,17 @@ const PUBLIC_KINDS = [
   ["행복주택·국민임대·통합공공임대", "보증금과 월세를 함께 내는 공공임대예요. 보증금을 올리고 월세를 낮출 수 있는 곳이 많아요."],
   ["공공분양·신혼희망타운", "빌리는 게 아니라 사는 집이에요. 청약홈 공고와 겹칠 수 있어요."],
 ];
+// LH 상세정보의 접수 일시("2027.01.04 10:00 ~ 2027.01.04 17:00")를 [시작일, 마감일]로 바꿔요
+const publicSpans = (n) => (n.detail?.times || []).map(([, t]) => (t.match(/\d{4}\.\d{2}\.\d{2}/g) || []).map(d => d.replace(/\./g, "-"))).filter(x => x.length === 2);
+// 앞으로 접수가 시작되는 가장 가까운 날
+const publicNext = (n, today) => [...publicSpans(n).map(x => x[0]), n.begin].filter(d => d && d > today).sort()[0];
+// 1년쯤 떨어진 날짜는 올해로 오해하지 않게 연도까지 보여 줘요
+const publicDay = (d, today) => Math.abs(new Date(d) - new Date(today)) > 300 * 864e5 ? `${d.slice(0, 4)}.${fmtDate(d)}` : fmtDate(d);
 function publicStatus(n, today) {
   if (n.end && today > n.end) return "past";
+  // 사전청약자 접수처럼 앞 접수가 끝나고 다음 접수를 기다리는 중이면 '접수 예정'이에요
+  const spans = publicSpans(n);
+  if (spans.length && !spans.some(([a, b]) => a <= today && today <= b) && spans.some(([a]) => a > today)) return "soon";
   if (/마감|발표|완료/.test(n.state || "") && !(n.end && today <= n.end)) return "past";
   if (n.begin && today < n.begin) return "soon";
   if (n.begin || /접수중/.test(n.state || "")) return "open";
@@ -1143,15 +1152,15 @@ async function renderPublic(app) {
       const left = s !== "past" && n.end ? Math.round((new Date(n.end) - new Date(today)) / 864e5) : null;
       const dep = n.homes.map(h => h.deposit).filter(Boolean);
       const steps = [["모집공고", n.notice], ["접수 시작", n.begin], ["접수 마감", n.end], ["당첨 발표", n.winner]].filter(([, v]) => v)
-        .map(([l, v]) => `<div class="step ${v < today ? "done" : v === today ? "now" : ""}"><div class="k">${l}</div><div class="v">${fmtDate(v)}</div></div>`).join("");
+        .map(([l, v]) => `<div class="step ${v < today ? "done" : v === today ? "now" : ""}"><div class="k">${l}</div><div class="v">${publicDay(v, today)}</div></div>`).join("");
       const homes = n.homes.filter(h => h.name || h.addr);
       return `<details class="notice"><summary>
           <div class="n-main"><div class="n-title"><span class="status s-${s}">${PUBLIC_STATUS[s]}</span><b>${esc(n.name)}</b><span class="badge b-new">${esc(n.program)}</span></div>
-            <div class="note">${esc(n.org)} · ${esc(n.region || "")}${n.households ? ` · ${n.households.toLocaleString()}호` : ""}${n.end ? ` · 마감 <b class="next">${fmtDate(n.end)}${left != null && left <= 14 ? (left === 0 ? " 오늘" : ` ${left}일 남음`) : ""}</b>` : ""}</div></div>
+            <div class="note">${esc(n.org)} · ${esc(n.region || "")}${n.households ? ` · ${n.households.toLocaleString()}호` : ""}${s === "soon" && publicNext(n, today) ? ` · 접수 <b>${publicDay(publicNext(n, today), today)}부터</b>` : ""}${n.end ? ` · 마감 <b class="next">${publicDay(n.end, today)}${left != null && left <= 14 ? (left === 0 ? " 오늘" : ` ${left}일 남음`) : ""}</b>` : ""}</div></div>
           ${dep.length ? `<div class="n-facts"><div><span>보증금</span><b>${wonRaw(Math.min(...dep))}${Math.max(...dep) !== Math.min(...dep) ? "~" : ""}</b></div></div>` : ""}
         </summary><div class="n-body">
           <div class="timeline">${steps}</div>
-          ${n.elig ? `<div class="pub-elig"><b>신청 자격</b><ul>${n.elig.map(x => `<li>${esc(x)}</li>`).join("")}</ul>${n.eligFrom ? `<div class="note">정리에 쓴 자료: ${safeUrl(n.eligFrom.url) ? `<a href="${esc(n.eligFrom.url)}" target="_blank" rel="noopener">${esc(n.eligFrom.from)}</a>` : esc(n.eligFrom.from)}${n.eligFrom.original ? "" : ". 공고문 원문과는 아직 대조하지 못했으니 신청 전에 공고문 PDF로 확인하세요."}</div>` : ""}</div>` : typeElig(n)}
+          ${n.elig ? `<div class="pub-elig"><b>신청 자격</b><ul>${n.elig.map(x => `<li>${esc(x)}</li>`).join("")}</ul>${n.eligFrom ? `<div class="note">정리에 쓴 자료: ${safeUrl(n.eligFrom.url) ? `<a href="${esc(n.eligFrom.url)}" target="_blank" rel="noopener">${esc(n.eligFrom.from)}</a>` : esc(n.eligFrom.from)}${n.eligFrom.original ? "" : `. 공고문 원문과는 아직 대조하지 못했으니 신청 전에 ${n.detail?.pdf ? "공고문 PDF로" : "공고문을"} 확인하세요.`}</div>` : ""}</div>` : typeElig(n)}
           ${n.detail?.times?.length ? `<details class="pub-more"><summary>접수 일시 자세히</summary><ul>${n.detail.times.map(([w, t]) => `<li>${w ? `<b>${esc(w)}</b> ` : ""}${esc(t)}</li>`).join("")}</ul></details>` : ""}
           ${n.detail?.info ? `<details class="pub-more"><summary>LH가 적은 안내사항</summary><div class="note" style="white-space:pre-line">${esc(n.detail.info)}</div></details>` : ""}
           ${homes.length ? `<div class="tbl-wrap"><table><tr><th>단지·주소</th><th class="num">공급</th>${n.group === "sale" ? `<th class="num">분양가</th>` : `<th class="num">보증금</th><th class="num">월세</th>`}</tr>${homes.slice(0, 50).map(h =>

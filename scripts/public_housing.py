@@ -112,6 +112,8 @@ def lh_item(r):
     name, region = (r.get("PAN_NM") or "").strip(), r.get("CNP_CD_NM") or ""
     if not name or NOT_HOUSING.search(f"{name} {r.get('AIS_TP_CD_NM') or ''}") or not in_capital(region, name):
         return None
+    if "전국" in region:  # 이름에 지역이 적혀 있으면 그 지역으로 보여 줘요
+        region = next((full for short, full in (("서울", "서울특별시"), ("경기", "경기도"), ("인천", "인천광역시")) if short in name), region)
     return {
         "id": "lh-" + str(r.get("PAN_ID") or re.sub(r"\W", "", name)[:60]),
         "name": name, "region": region, "kind": r.get("UPP_AIS_TP_NM"), "type": r.get("AIS_TP_CD_NM"),

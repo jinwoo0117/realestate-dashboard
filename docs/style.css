@@ -593,3 +593,6 @@ table.mini td:first-child { white-space: normal; padding-right: 10px; }
 .pub-checks { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 10px; }
 .pub-more { margin: 0 0 10px; font-size: 14px; }
 .pub-more summary { cursor: pointer; color: var(--muted); }
+.pub-more summary::before { content: "▸ "; }
+.pub-more[open] > summary::before { content: "▾ "; }
+@media (max-width: 640px) { #pList .n-facts div { flex-direction: row; align-items: baseline; gap: 6px; } }

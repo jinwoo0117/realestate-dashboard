@@ -172,6 +172,11 @@ class PublicHousing(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             ph.lh_rows({"error": "x"})
 
+    def test_lh_region_from_name(self):
+        row = {**self.LH[1]["dsList"][0], "CNP_CD_NM": "전국"}
+        self.assertEqual(ph.lh_item({**row, "PAN_NM": "매입임대 입주자 모집공고(경기도 김포시)"})["region"], "경기도")
+        self.assertEqual(ph.lh_item({**row, "PAN_NM": "청년 매입임대 입주자 모집공고"})["region"], "전국")
+
     def test_lh_detail(self):
         body = [{"dsSch": []}, {"dsSplScdl": [{"SBD_LGO_NM": "가", "ACP_DTTM": "2027.01.04 10:00 ~ 2027.01.06 17:00", "PZWR_ANC_DT": "2027.05.27"}],
                                 "dsAhflInfoNm": [{"AHFL_URL": "다운로드", "SL_PAN_AHFL_DS_CD_NM": "공고문(PDF)"}],
