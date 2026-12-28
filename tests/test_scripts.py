@@ -172,6 +172,23 @@ class PublicHousing(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             ph.lh_rows({"error": "x"})
 
+    def test_lh_detail(self):
+        body = [{"dsSch": []}, {"dsSplScdl": [{"SBD_LGO_NM": "가", "ACP_DTTM": "2027.01.04 10:00 ~ 2027.01.06 17:00", "PZWR_ANC_DT": "2027.05.27"}],
+                                "dsAhflInfoNm": [{"AHFL_URL": "다운로드", "SL_PAN_AHFL_DS_CD_NM": "공고문(PDF)"}],
+                                "dsAhflInfo": [{"AHFL_URL": "https://x/1", "SL_PAN_AHFL_DS_CD_NM": "공고문(hwp)", "CMN_AHFL_NM": "a.hwpx"},
+                                               {"AHFL_URL": "https://x/2", "SL_PAN_AHFL_DS_CD_NM": "공고문(PDF)", "CMN_AHFL_NM": "a.pdf"}],
+                                "dsEtcInfo": [{"ETC_CTS": "안내", "CRC_RSN": ""}], "resHeader": [{"SS_CODE": "Y"}]}]
+        d = ph.lh_detail(body)
+        self.assertEqual((d["pdf"], d["begin"], d["winner"], d["info"]), ("https://x/2", "2027-01-04", "2027-05-27", "안내"))
+        self.assertEqual(d["times"], [["가", "2027.01.04 10:00 ~ 2027.01.06 17:00"]])
+
+    def test_lh_detail_failure_keeps_previous(self):
+        items = [{"id": "lh-1", "name": "가", "end": "2027-01-06", "codes": {"PAN_ID": "1"}}]
+        with mock.patch.object(ph, "fetch", side_effect=RuntimeError("끊김")):
+            ph.add_lh_details(items, [{"id": "lh-1", "detail": {"pdf": "u"}}], "k", "2026-12-28", [])
+        self.assertEqual(items[0]["detail"], {"pdf": "u"})
+        self.assertNotIn("codes", items[0])
+
     def test_same_notice_is_merged(self):
         rows = ph.merge([ph.lh_item(self.LH[1]["dsList"][0])], ph.myhome_items(self.MH, False, "서울"))
         self.assertEqual(len(rows), 1)

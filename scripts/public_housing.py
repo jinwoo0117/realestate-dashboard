@@ -1,6 +1,8 @@
 """공공주택(LH·SH·GH·HUG 등) 모집공고 수집기.
 
   - LH:     한국토지주택공사 분양임대공고문 조회 (공공데이터포털 15058530). 토지·상가는 빼고 주택만.
+  - LH 상세: 공고별 상세정보 조회 (15057999). 접수 중·예정 공고의 접수 일시, 안내사항, 공고문 PDF 주소를 붙여요.
+            공고문 파일은 내려받지 않고 주소만 화면에 연결해요 (LH 누리집이 자동 수집을 막아 둔 파일이라서).
   - 마이홈: 국토교통부 마이홈포털 공공주택 모집공고 (공공데이터포털 15108420). LH 외 기관이 올린 공고도 들어 있어요.
   - 소식:   SH 미리내집·장기전세, HUG 든든전세처럼 공고 목록 API가 없는 곳은 뉴스 검색(제목·링크만)으로 보충해요.
 
@@ -26,6 +28,7 @@ from pathlib import Path
 import news
 
 LH = "https://apis.data.go.kr/B552555/lhLeaseNoticeInfo1/lhLeaseNoticeInfo1"
+LH_DETAIL = "https://apis.data.go.kr/B552555/lhLeaseNoticeDtlInfo1/getLeaseNoticeDtlInfo1"
 MYHOME = "https://apis.data.go.kr/1613000/HWSPR02"
 KST = timezone(timedelta(hours=9))
 LH_TYPES = {"05": "분양주택", "06": "임대주택", "13": "주거복지", "39": "신혼희망타운"}
@@ -115,6 +118,7 @@ def lh_item(r):
         "sale": str(r.get("UPP_AIS_TP_CD") or "") in ("05", "39"), "state": r.get("PAN_SS"),
         "notice": day(r.get("PAN_NT_ST_DT") or r.get("PAN_DT")), "end": day(r.get("CLSG_DT")),
         "url": r.get("DTL_URL") or r.get("DTL_URL_MOB"),
+        "codes": {k: r.get(k) for k in ("SPL_INF_TP_CD", "CCR_CNNT_SYS_DS_CD", "PAN_ID", "UPP_AIS_TP_CD", "AIS_TP_CD")},
     }
 
 
@@ -139,6 +143,55 @@ def collect_lh(key, now, log):
                 break
         log.append(f"LH {label}: 전국 {total}건 중 수도권·전국 공고 {kept}건")
     return list(out.values())
+
+
+def lh_detail(body):
+    """상세정보 응답에서 접수 일시·안내사항·공고문 PDF 주소만 고른다. 이름이 Nm으로 끝나는 묶음은 항목 이름표라 건너뛴다."""
+    parts = {}
+    for p in body if isinstance(body, list) else [body]:
+        parts.update({k: v for k, v in p.items() if isinstance(v, list)})
+    if "resHeader" not in parts:
+        raise RuntimeError(f"LH 상세: 예상과 다른 응답 {str(body)[:200]}")
+    times, seen = [], set()
+    for r in parts.get("dsSplScdl", []):
+        when = (r.get("ACP_DTTM") or "").strip()
+        what = (r.get("HS_SBSC_ACP_TRG_CD_NM") or r.get("SBD_LGO_NM") or "").strip()
+        if when and (what, when) not in seen:
+            seen.add((what, when))
+            times.append([what, when])
+    files = parts.get("dsAhflInfo", [])
+    pdf = next((f.get("AHFL_URL") for f in files if "공고문" in (f.get("SL_PAN_AHFL_DS_CD_NM") or "") and "pdf" in (
+        (f.get("SL_PAN_AHFL_DS_CD_NM") or "") + (f.get("CMN_AHFL_NM") or "")).lower()), None)
+    info = "\n".join(v.strip() for r in parts.get("dsEtcInfo", []) for v in r.values() if isinstance(v, str) and v.strip())
+    starts = [d for d in (day(w) for _, w in times) if d]
+    out = {"times": times[:20], "pdf": pdf, "info": info[:4000]}
+    if starts:
+        out["begin"] = min(starts)
+    winner = [d for d in (day(r.get("PZWR_ANC_DT")) for r in parts.get("dsSplScdl", [])) if d]
+    if winner:
+        out["winner"] = min(winner)
+    return out
+
+
+def add_lh_details(items, prev, key, today, log):
+    """아직 접수가 안 끝난 LH 공고에 상세정보를 붙인다. 실패하면 지난번 것을 쓴다."""
+    old, ok, bad = {i["id"]: i.get("detail") for i in prev}, 0, 0
+    for it in items:
+        codes = it.pop("codes", None)
+        if old.get(it["id"]):
+            it["detail"] = old[it["id"]]
+        if not codes or (it.get("end") or "9") < today or bad >= 3:
+            continue
+        try:
+            it["detail"] = lh_detail(fetch(LH_DETAIL, codes, key, tries=3))
+            ok += 1
+        except NoAccess:
+            log.append("LH 상세정보: 활용신청이 필요하거나 아직 승인 전이에요")
+            return
+        except Exception as e:  # noqa: BLE001 - 상세정보는 없어도 목록은 보여줄 수 있다
+            bad += 1
+            log.append(f"LH 상세정보 실패 ({it['name'][:20]}): {e}")
+    log.append(f"LH 상세정보: {ok}건 받음, {bad}건 실패")
 
 
 # ---- 마이홈 ----
@@ -334,6 +387,8 @@ def merge(lh, myhome):
             out.append(m)
     out = drop_corrected(out)
     for i in out:
+        for k in ("begin", "winner"):
+            i[k] = i.get(k) or (i.get("detail") or {}).get(k)
         i["program"], i["group"] = program_of(i)
         if i["program"] == "전세임대":  # 살 집을 직접 찾는 방식이라 단지가 없고, 전국 물량이 시도마다 되풀이돼 적혀 있다
             i["homes"] = []
@@ -367,6 +422,8 @@ def main():
         prev = old.get(sid) or {"updatedAt": None, "items": []}
         try:
             fresh, status, at = run(), "ok", stamp
+            if sid == "lh":
+                add_lh_details(fresh, prev["items"], key, now.strftime("%Y-%m-%d"), log)
         except NoAccess as e:
             fresh, status, at = [], "noaccess", prev["updatedAt"]
             log.append(f"{label}: 활용신청이 필요하거나 아직 승인 전이에요 ({e})")

@@ -12,25 +12,12 @@ jobs:
       DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
     steps:
       - uses: actions/checkout@v4
+      - run: python3 scripts/public_housing.py --store store || true
       - run: |
+          curl -s -m 20 https://apply.lh.or.kr/robots.txt | head -40 | sed 's/^/ROBOTS /'
           python3 - <<'P'
-          import json, os, re, subprocess, sys, urllib.request
-          sys.path.insert(0, "scripts")
-          import public_housing as ph
-          k = os.environ["DATA_GO_KR_KEY"]
-          for spl, ccr, pan, upp, ais in (("063", "03", "2015122300021142", "06", "10"), ("050", "02", "0000061239", "05", "05")):
-              for op in ("getLeaseNoticeDtlInfo1", "lhLeaseNoticeDtlInfo1"):
-                  try:
-                      d = ph.fetch(f"https://apis.data.go.kr/B552555/lhLeaseNoticeDtlInfo1/{op}", {"SPL_INF_TP_CD": spl, "CCR_CNNT_SYS_DS_CD": ccr, "PAN_ID": pan, "UPP_AIS_TP_CD": upp, "AIS_TP_CD": ais}, k)
-                  except Exception as e:
-                      print("DTLERR", op, type(e).__name__, e); continue
-                  s = json.dumps(d, ensure_ascii=False)
-                  print("DTL", op, s[:6000])
-                  for u in list(dict.fromkeys(re.findall(r'https?://[^"\\ ]+', s)))[:3]:
-                      try:
-                          with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=30) as r:
-                              b = r.read(); print("FILE", u, r.status, r.headers.get("content-type"), r.headers.get("content-disposition"), len(b), b[:8])
-                      except Exception as e:
-                          print("FILEERR", u, e)
-                  break
+          import json
+          s = json.dumps(json.load(open("store/public.json")), ensure_ascii=False)
+          for i in range(0, len(s), 5000):
+              print("JSON" + s[i:i + 5000] + "$$")
           P
