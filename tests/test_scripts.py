@@ -163,7 +163,7 @@ class PublicHousing(unittest.TestCase):
         {"PAN_ID": "4", "PAN_NM": "경기 단지내 상가 분양", "CNP_CD_NM": "경기도", "PAN_NT_ST_DT": "2026.12.10"}]}]
     MH = [{"pblancId": "9", "pblancNm": "서울지역본부 든든전세주택 입주자 모집", "suplyInsttNm": "한국토지주택공사", "rcritPblancDe": "20261210",
            "beginDe": "20261228", "endDe": "20270105", "hsmpNm": n, "brtcNm": "서울특별시", "signguNm": "마포구", "suplyHoCo": "10",
-           "rentGtn": "200000000"} for n in ("가", "나")]
+           "rentGtn": "200000000", "url": "https://apply.lh.or.kr/x.do?panId=1&mi=1"} for n in ("가", "나")]
 
     def test_lh_keeps_capital_housing_only(self):
         got = [ph.lh_item(r) for r in ph.lh_rows(self.LH)]
@@ -186,6 +186,19 @@ class PublicHousing(unittest.TestCase):
     def test_myhome_single_row_and_empty(self):
         self.assertEqual(ph.myhome_rows({"response": {"body": {"totalCount": "1", "item": self.MH[0]}}}), ([self.MH[0]], 1))
         self.assertEqual(ph.myhome_rows({"response": {"body": {"totalCount": "0"}}}), ([], 0))
+        self.assertEqual(ph.myhome_rows({"response": {"header": {"resultCode": "03", "resultMsg": "NODATA_ERROR"}}}), ([], 0))
+
+    def test_nationwide_label_with_other_region_is_dropped(self):
+        self.assertFalse(ph.in_capital("전국", "[광주전남지역본부] 고령자 매입임대주택"))
+        self.assertTrue(ph.in_capital("전국", "장애인 자립특화형 주택 입주자 모집공고(경기도 김포시)"))
+        self.assertTrue(ph.in_capital("경기도", "광주역세권 행복주택"))
+
+    def test_correction_replaces_original(self):
+        mk = lambda i, name, day: {"id": f"lh-{i}", "name": name, "notice": day, "end": None, "url": ""}  # noqa: E731
+        rows = ph.merge([mk(1, "[정정공고]수원 행복주택 모집", "2026-12-22"), mk(2, "수원 행복주택 모집", "2026-12-18"),
+                         mk(3, "과천 신혼희망타운 행복주택 모집", "2026-12-16")], [])
+        self.assertEqual([r["id"] for r in rows], ["lh-1", "lh-3"])
+        self.assertEqual((rows[1]["program"], rows[1]["group"]), ("행복주택", "rent"))
 
     def test_news_about_same_recruitment_is_grouped(self):
         titles = ["HUG, 든든전세주택 900호 모집", "HUG 든든전세 900가구 모집", "SH, 미리내집 86세대 공급", "서울시 미리내집 823세대 모집"]

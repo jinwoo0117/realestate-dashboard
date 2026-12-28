@@ -91,10 +91,14 @@ def lh_rows(body):
     return [r for p in parts for r in (p.get("dsList") or [])]
 
 
+CAPITAL = r"서울|경기|인천|수도권"
+OTHER = r"부산|대구|광주|대전|울산|세종|강원|충북|충남|충청|전북|전남|전라|경북|경남|경상|제주"
+
+
 def in_capital(region, name):
-    if re.search(r"서울|경기|인천|전국|수도권", region or ""):
+    if re.search(CAPITAL, f"{region or ''} {name or ''}"):
         return True
-    return bool(re.search(r"서울|경기|인천|수도권", name or ""))
+    return "전국" in (region or "") and not re.search(OTHER, name or "")  # 지역이 '전국'이어도 이름에 다른 지역이 있으면 뺀다
 
 
 def lh_item(r):
@@ -136,7 +140,10 @@ def collect_lh(key, now, log):
 # ---- 마이홈 ----
 
 def myhome_rows(body):
-    b = (body.get("response") or body).get("body")
+    res = body.get("response") or body
+    if str((res.get("header") or {}).get("resultCode")) == "03":  # 해당 지역에 공고가 없음
+        return [], 0
+    b = res.get("body")
     if not isinstance(b, dict):
         raise RuntimeError(f"마이홈: 예상과 다른 응답 {str(body)[:200]}")
     items = b.get("item")
@@ -159,11 +166,13 @@ def myhome_items(rows, sale, sido):
             "id": "mh-" + pid, "name": name, "org": r.get("suplyInsttNm"), "region": sido, "sale": sale,
             "kind": r.get("houseTyNm"), "type": r.get("suplyTyNm"), "state": r.get("sttusNm"),
             "notice": day(r.get("rcritPblancDe")), "begin": day(r.get("beginDe")), "end": day(r.get("endDe")),
-            "winner": day(r.get("przwnerPresnatnDe")), "url": r.get("pcUrl") or r.get("url") or r.get("mobileUrl"),
+            "winner": day(r.get("przwnerPresnatnDe")), "url": r.get("url") or r.get("pcUrl") or r.get("mobileUrl"),
             "homes": []})
         home = {"name": r.get("hsmpNm"), "addr": r.get("fullAdres") or " ".join(filter(None, [r.get("brtcNm"), r.get("signguNm")])),
                 "count": number(r.get("suplyHoCo") or r.get("sumSuplyCo")),
                 "deposit": number(r.get("rentGtn")), "monthly": number(r.get("mtRntchrg"))}  # 원 단위
+        if sale:  # 분양가 = 계약금 + 중도금 + 잔금
+            home["price"] = sum(number(r.get(k)) or 0 for k in ("enty", "prtpay", "surlus")) or None
         if home not in it["homes"]:
             it["homes"].append(home)
     return list(out.values())
@@ -253,9 +262,9 @@ PROGRAMS = [  # 위에서부터 먼저 맞는 것 하나: (이름, 묶음, 규�
     ("장기전세", "jeonse", r"장기전세"),
     ("전세임대", "jeonse", r"전세임대"),
     ("든든전세", "jeonse", r"든든전세|든든주택"),
-    ("신혼희망타운", None, r"신혼희망타운"),
     ("통합공공임대", "rent", r"통합공공임대"),
     ("행복주택", "rent", r"행복주택"),
+    ("신혼희망타운", "sale", r"신혼희망타운"),  # '신혼희망타운 행복주택'은 임대라서 행복주택이 먼저
     ("국민임대", "rent", r"국민임대"),
     ("영구임대", "rent", r"영구임대"),
     ("매입임대", "rent", r"매입임대"),
@@ -269,7 +278,7 @@ def program_of(it):
         if re.search(pat, text):
             if group == "rent" and re.search(r"전세형", text):
                 group = "jeonse"
-            return label, group or ("sale" if it.get("sale") else "rent")
+            return label, group
     if it.get("sale"):
         return "공공분양", "sale"
     return it.get("type") or "공공임대", "jeonse" if re.search(r"전세형", text) else "rent"
@@ -288,20 +297,36 @@ def title_key(name):
     return re.sub(r"[^0-9A-Za-z가-힣]", "", name)
 
 
+def pan_id(url):
+    m = re.search(r"panId=(\w+)", url or "")
+    return m and m.group(1)
+
+
+def drop_corrected(rows):
+    """정정공고가 나온 원래 공고는 빼고 최신 공고만 남긴다."""
+    newest = {}
+    for i in rows:
+        k = (i["org"], title_key(i["name"]))
+        if k not in newest or (i["notice"] or "", "정정" in i["name"]) > (newest[k]["notice"] or "", "정정" in newest[k]["name"]):
+            newest[k] = i
+    keep = {id(i) for i in newest.values()}
+    return [i for i in rows if id(i) in keep or not (i["org"] == "LH" and (
+        "정정" in newest[(i["org"], title_key(i["name"]))]["name"]))]
+
+
 def merge(lh, myhome):
-    """같은 LH 공고가 두 곳에 있으면 LH 공고에 마이홈의 접수 시작일·단지별 보증금을 붙인다."""
+    """같은 LH 공고가 두 곳에 있으면 LH 공고에 마이홈의 접수 시작일·단지별 보증금을 붙인다. 공고 번호(panId)로 맞춘다."""
     out = [{**i, "org": "LH", "homes": [], "from": "LH"} for i in lh]
-    index = {}
-    for i in out:
-        index.setdefault((title_key(i["name"]), i["notice"]), i)
+    index = {i["id"]: i for i in out}
     for m in myhome:
         m = {**m, "org": short_org(m.get("org")), "from": "마이홈"}
-        same = index.get((title_key(m["name"]), m["notice"])) if m["org"] == "LH" else None
+        same = index.get(f"lh-{pan_id(m.get('url'))}")
         if same:
-            same.update({"homes": m["homes"], "begin": m.get("begin"), "winner": m.get("winner"),
+            same.update({"homes": same["homes"] + m["homes"], "begin": m.get("begin"), "winner": m.get("winner"),
                          "end": same["end"] or m.get("end"), "from": "LH·마이홈"})
         else:
             out.append(m)
+    out = drop_corrected(out)
     for i in out:
         i["program"], i["group"] = program_of(i)
         counts = [h["count"] for h in i["homes"] if h.get("count")]

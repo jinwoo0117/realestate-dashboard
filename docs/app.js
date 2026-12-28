@@ -1035,10 +1035,59 @@ const safeUrl = (u) => /^https?:\/\//.test(u || "") ? u : null;
 const wonRaw = (v) => v ? won(Math.round(v / 1e4)) : "-";  // 원 → 만원
 const inSido = (n, sido) => !sido || (n.region || "").includes(sido) || /전국|수도권/.test(n.region || "") || (n.name || "").includes(sido);
 
+// 공고별 요약이 없을 때: 그 유형의 대표 기준을 보여줘요
+function typeElig(n) {
+  const ids = { "미리내집": ["mirinae"], "장기전세": n.org === "SH" ? ["long"] : [], "든든전세": [n.org === "HUG" ? "hug" : "lhdd"], "국민임대": ["kookmin"], "행복주택": ["happyY", "happyN", "happyO"],
+    "전세임대": /든든/.test(n.name) ? ["ddjt"] : /신혼/.test(n.name) ? ["njt2"] : /청년/.test(n.name) ? ["yjt"] : [],
+    "매입임대": /신혼.*(Ⅱ|전세형)/.test(n.name) ? ["nb2"] : /청년/.test(n.name) && !/기숙사/.test(n.name) ? ["ybuy"] : [] }[n.program] || [];
+  const ps = ELIG.filter(p => ids.includes(p.id));
+  return `<div class="pub-elig"><b>신청 자격</b>${ps.length ? `<ul>${ps.map(p => `<li>${ps.length > 1 ? `<b>${esc(p.name)}</b> · ` : ""}${esc(p.who)}<br><span class="note">${esc(p.money)}</span></li>`).join("")}</ul><div class="note">이 유형의 대표 기준이에요. 이 공고만의 조건은 공고문에서 확인하세요.</div>` : `<div class="note">공고마다 조건이 달라요. 공고문에서 확인하세요.</div>`}</div>`;
+}
+const EligMe = {
+  get() { try { return JSON.parse(localStorage.getItem("elig-v1")); } catch { return null; } },
+  save(v) { localStorage.setItem("elig-v1", JSON.stringify(v)); },
+};
+function renderElig(el) {
+  const m = { age: 32, marry: "single", size: 1, income: null, dual: false, asset: null, car: null, kids: 0, kid6: 0, kid2023: 0, baby: false, seoul: false, owner: false, owned5: false, ...(EligMe.get() || {}) }, saved = !!EligMe.get();
+  const num = (k, label, unit, hint, step = 1) => `<label class="f"><span>${label}</span><span class="inp"><input type="number" data-k="${k}" value="${m[k] ?? ""}" min="0" step="${step}"><em>${unit}</em></span>${hint ? `<small>${hint}</small>` : ""}</label>`;
+  const chk = (k, label) => `<label class="f chk"><input type="checkbox" data-k="${k}"${m[k] ? " checked" : ""}> ${label}</label>`;
+  el.innerHTML = `<h2>나는 어디에 신청할 수 있을까?</h2>
+    <p class="note" style="margin-top:-6px">조건을 넣으면 유형별 대표 기준(${ELIG_AS_OF} 확인)과 비교해요. 입력한 값은 이 브라우저에만 저장돼요.</p>
+    <div class="pub-form">
+      ${num("age", "나이", "만 세")}
+      <label class="f"><span>혼인</span><select data-k="marry">${[["single", "미혼"], ["engaged", "결혼 예정"], ["new", "혼인 7년 이내"], ["old", "혼인 7년 넘음"]].map(([v, l]) => `<option value="${v}"${m.marry === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+      ${num("size", "가구원 수", "명", "예비부부는 결혼 뒤 기준")}
+      ${num("income", "월소득 (세전, 가구 합계)", "만원", "", 10)}
+      ${num("asset", "총자산 (빚을 뺀 금액)", "만원", "부동산·예금·차 포함", 100)}
+      ${num("car", "자동차 값", "만원", "", 100)}
+      ${num("kids", "미성년 자녀", "명")}
+      ${num("kid6", "그중 6세 이하", "명")}
+      ${num("kid2023", "그중 2023.3.28 이후 출생", "명", "태아 포함")}
+    </div>
+    <div class="pub-checks">${chk("seoul", "서울에 살아요")}${chk("dual", "부부가 둘 다 소득이 있어요")}${chk("baby", "2년 안에 아이를 낳았어요")}${chk("owner", "나나 가족(세대원)이 집을 갖고 있어요")}${chk("owned5", "최근 5년 안에 집을 가진 적이 있어요")}</div>
+    <div id="eRes"></div>
+    <p class="note">'기준 안'이어도 당첨 순위와 세부 조건은 공고마다 달라요. 소득은 건강보험·국세청 자료로 다시 확인하니, 신청 전에 공고문을 꼭 보세요. 영구임대·일반 매입임대(수급자·차상위 등)와 공공분양은 조건이 복잡해서 넣지 않았어요.</p>`;
+  const LABEL = { ok: ["기준 안", "b-ok"], ask: ["확인 필요", "b-new"], no: ["기준 밖", "b-no"] };
+  const draw = () => {
+    const rows = ELIG.map(p => ({ p, r: checkElig(p, m) })).sort((a, b) => ["ok", "ask", "no"].indexOf(a.r.v) - ["ok", "ask", "no"].indexOf(b.r.v));
+    $("#eRes").innerHTML = rows.map(({ p, r }) => `<details class="notice"><summary><div class="n-main"><div class="n-title">${saved || EligMe.get() ? `<span class="badge ${LABEL[r.v][1]}">${LABEL[r.v][0]}</span>` : ""}<b>${esc(p.name)}</b><span class="note">${PUBLIC_GROUPS[p.group]}</span></div>
+      <div class="note">${esc(EligMe.get() && r.why.length ? r.why.join(" · ") : p.who)}</div></div></summary>
+      <div class="n-body"><ul class="elig-ul"><li><b>대상</b> ${esc(p.who)}</li><li><b>소득·자산</b> ${esc(p.money)}</li><li><b>거주</b> ${esc(p.stay)}</li></ul><div class="note">출처: <a href="${esc(p.src[1])}" target="_blank" rel="noopener">${esc(p.src[0])}</a></div></div></details>`).join("");
+  };
+  el.querySelectorAll("[data-k]").forEach(x => x.addEventListener("input", () => {
+    const k = x.dataset.k;
+    m[k] = x.type === "checkbox" ? x.checked : k === "marry" ? x.value : x.value === "" ? (["income", "asset", "car"].includes(k) ? null : 0) : Math.max(0, +x.value || 0);
+    EligMe.save(m); draw();
+  }));
+  draw();
+}
+
 async function renderPublic(app) {
   app.innerHTML = `<section class="panel"><div class="empty">불러오는 중…</div></section>`;
-  const data = await load("public.json");
-  const today = LATEST.today, st = publicState, all = data.notices || [], S = data.sources || {};
+  const [data, notes] = await Promise.all([load("public.json"), fetch("public-notes.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null).catch(() => null)]);
+  const today = LATEST.today, st = publicState, S = data.sources || {};
+  // 공고를 직접 읽고 정리한 것(public-notes.json): API에 없는 SH·HUG 공고를 더하고, LH 공고에는 자격 요약을 붙여요
+  const all = [...(notes?.notices || []).map(n => ({ homes: [], ...n, read: true })), ...(data.notices || []).map(n => notes?.elig?.[n.id] ? { ...n, elig: notes.elig[n.id] } : n)];
   const seg = (id, items, cur) => `<div class="seg" id="${id}">${items.map(([v, l]) => `<button class="${v === cur ? "on" : ""}" data-v="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
   const orgs = [...new Set(all.map(n => n.org))].sort();
   if (st.org && !orgs.includes(st.org)) st.org = "";
@@ -1060,9 +1109,10 @@ async function renderPublic(app) {
       <div id="pList"></div>
       <p class="note">${srcNote}. 자격·보증금·일정은 바뀔 수 있으니 신청 전에 꼭 공고문을 확인하세요.</p>
     </section>
+    <section class="panel" id="pElig"></section>
     <section class="panel">
       <h2>SH 미리내집·HUG 든든전세 소식</h2>
-      <p class="note" style="margin-top:-6px">SH와 HUG는 공고 목록을 주는 공식 API가 없어서, 모집 기사를 모아 보여줘요. 기사는 공고보다 늦거나 빠질 수 있으니 아래 공식 페이지도 함께 확인하세요.</p>
+      <p class="note" style="margin-top:-6px">SH와 HUG는 공고 목록을 주는 공식 API를 찾지 못해서, 위 목록에는 직접 읽고 정리한 공고만 넣고 나머지는 모집 기사로 알려 드려요. 기사는 공고보다 늦거나 빠질 수 있으니 아래 공식 페이지도 함께 확인하세요.</p>
       <div class="pub-links">${PUBLIC_LINKS.map(([t, u, d]) => `<a href="${u}" target="_blank" rel="noopener"><b>${t}</b><span>${d}</span></a>`).join("")}</div>
       <div id="pNews"></div>
       <p class="note">출처: Google 뉴스 검색${S.news?.updatedAt ? ` · ${S.news.updatedAt} 수집` : ""}</p>
@@ -1091,9 +1141,10 @@ async function renderPublic(app) {
           ${dep.length ? `<div class="n-facts"><div><span>보증금</span><b>${wonRaw(Math.min(...dep))}${Math.max(...dep) !== Math.min(...dep) ? "~" : ""}</b></div></div>` : ""}
         </summary><div class="n-body">
           <div class="timeline">${steps}</div>
-          ${homes.length ? `<div class="tbl-wrap"><table><tr><th>단지·주소</th><th class="num">공급</th><th class="num">보증금</th><th class="num">월세</th></tr>${homes.slice(0, 50).map(h =>
-            `<tr><td>${esc(h.name || "")} <span class="note">${esc(h.addr || "")}</span></td><td class="num">${h.count ? `${h.count.toLocaleString()}호` : "-"}</td><td class="num">${wonRaw(h.deposit)}</td><td class="num">${h.monthly ? `${Math.round(h.monthly).toLocaleString()}원` : "-"}</td></tr>`).join("")}</table></div>` : ""}
-          <div class="note">${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">공고문 보기</a> · ` : ""}출처: ${esc(n.from)}</div>
+          ${n.elig ? `<div class="pub-elig"><b>신청 자격</b><ul>${n.elig.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : typeElig(n)}
+          ${homes.length ? `<div class="tbl-wrap"><table><tr><th>단지·주소</th><th class="num">공급</th>${n.group === "sale" ? `<th class="num">분양가</th>` : `<th class="num">보증금</th><th class="num">월세</th>`}</tr>${homes.slice(0, 50).map(h =>
+            `<tr><td>${esc(h.name || "")} <span class="note">${esc(h.addr || "")}</span></td><td class="num">${h.count ? `${h.count.toLocaleString()}호` : "-"}</td>${n.group === "sale" ? `<td class="num">${wonRaw(h.price)}</td>` : `<td class="num">${wonRaw(h.deposit)}</td><td class="num">${h.monthly ? `${Math.round(h.monthly).toLocaleString()}원` : "-"}</td>`}</tr>`).join("")}</table></div>` : ""}
+          <div class="note">${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">공고문 보기</a> · ` : ""}출처: ${esc(n.from)}${n.read && !n.original ? " (공고문 원문은 아직 확인 전이에요)" : ""}</div>
         </div></details>`;
     }).join("") : `<div class="empty">${all.length ? "조건에 맞는 공고가 없어요" : "아직 받은 공고가 없어요. 다음 자동 수집 뒤에 보여요."}</div>`;
     $("#pList").querySelectorAll("table").forEach(cardTable);
@@ -1104,6 +1155,7 @@ async function renderPublic(app) {
     if ($(id)) $(id).onclick = (e) => { const b = e.target.closest("button"); if (!b) return; st[k] = b.dataset.v; $(id).querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); draw(); };
   }
   draw();
+  renderElig($("#pElig"));
 }
 
 // ------------------------------------------------------------------ 화면: 단지 상세
