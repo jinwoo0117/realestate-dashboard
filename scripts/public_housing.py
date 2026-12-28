@@ -156,7 +156,7 @@ def lh_detail(body):
     for r in parts.get("dsSplScdl", []):
         when = (r.get("ACP_DTTM") or "").strip()
         what = (r.get("HS_SBSC_ACP_TRG_CD_NM") or r.get("SBD_LGO_NM") or "").strip()
-        if when and (what, when) not in seen:
+        if re.search(r"\d", when) and (what, when) not in seen:  # 현장 접수 공고는 "~"만 와요
             seen.add((what, when))
             times.append([what, when])
     files = parts.get("dsAhflInfo", [])

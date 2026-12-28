@@ -235,7 +235,7 @@ class PublicHousing(unittest.TestCase):
         self.assertEqual([i["more"] for i in got], [1, 0, 0])
 
     def run_main(self, tmp, lh):
-        with mock.patch.object(ph, "collect_lh", lh), mock.patch.object(ph, "collect_myhome", side_effect=ph.NoAccess("HTTP 403")), \
+        with mock.patch.object(ph, "collect_lh", lh), mock.patch.object(ph, "fetch", side_effect=ph.NoAccess("HTTP 403")), mock.patch.object(ph, "collect_myhome", side_effect=ph.NoAccess("HTTP 403")), \
                 mock.patch.object(ph, "collect_news", return_value=[]), mock.patch.dict("os.environ", {"DATA_GO_KR_KEY": "k"}), \
                 mock.patch.object(sys, "argv", ["x", "--store", tmp]), contextlib.redirect_stdout(io.StringIO()):
             ph.main()

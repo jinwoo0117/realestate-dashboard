@@ -1039,12 +1039,15 @@ const inSido = (n, sido) => !sido || (n.region || "").includes(sido) || /전국|
 const ELIG_EXTRA = [  // 내 조건 비교에는 넣지 않은 유형: [공고 이름 규칙, 대상, 소득·자산]
   [/전세임대\s*(Ⅰ|I)(?![ⅠI])/, "무주택 신혼·예비신혼부부, 6세 이하 자녀가 있는 가구, 신생아 가구", "소득 70%(맞벌이 90%) · 총자산 3억 4,500만 · 차 4,542만 이하"],
   [/청년 전세임대 1순위/, "무주택 청년 중 생계·주거·의료급여 수급자, 차상위계층, 한부모가족 가구", "1순위는 위 자격으로 정해요"],
+  [/다자녀 전세임대/, "미성년 자녀(태아 포함)를 2명 이상 키우는 무주택 가구", "소득 70% 이하 · 자산은 국민임대 기준(총자산 3억 4,500만 · 차 4,542만). 2년 안에 태어난 자녀가 있는 수급자·차상위·한부모가족이 1순위"],
+  [/영구임대/, "생계·의료급여 수급자, 국가유공자, 한부모가족, 장애인 등이 먼저이고, 일반 저소득 무주택 가구가 뒤 순위", "일반: 소득 50%(1인 70%, 2인 60%) · 총자산 2억 4,500만 · 차 4,542만 이하"],
+  [/^(?!.*(잔여|무순위|추첨|임대)).*공공분양주택/, "수도권에 사는 무주택세대구성원. 일반공급 1순위는 청약통장 가입 1년, 납입 12회 이상", "전용 60㎡ 이하 일반공급: 소득 100%(맞벌이 140%) · 부동산 2억 1,550만 · 차 4,542만 이하. 특별공급은 유형마다 달라요"],
   [/매입임대(주택)?\s*(Ⅰ|I)(?![ⅠI])/, "무주택 신혼·예비신혼부부, 신생아 가구, 어린 자녀가 있는 가구", "소득 70%(맞벌이 90%) · 총자산 3억 4,500만 · 차 4,542만 이하"],
 ];
 function typeElig(n) {
   if (/완화|철거민|기관공급|창업지원|일자리연계/.test(n.name)) return `<div class="pub-elig"><b>신청 자격</b><div class="note">${/완화/.test(n.name) ? "소득·자산 같은 자격을 평소보다 풀어 준 공고예요." : "대상이 따로 정해진 공고예요."} 공고문에서 조건을 확인하세요.</div></div>`;
   const x = ELIG_EXTRA.find(([re]) => re.test(n.name));
-  const ids = { "미리내집": ["mirinae"], "장기전세": n.org === "SH" ? ["long"] : [], "든든전세": [n.org === "HUG" ? "hug" : "lhdd"], "국민임대": ["kookmin"], "행복주택": ["happyY", "happyN", "happyO"],
+  const ids = { "미리내집": ["mirinae"], "장기전세": n.org === "SH" ? ["long"] : [], "든든전세": [n.org === "HUG" ? "hug" : "lhdd"], "국민임대": ["kookmin"], "행복주택": /신혼희망타운/.test(n.name) ? ["happyN"] : ["happyY", "happyN", "happyO"],
     "전세임대": /든든/.test(n.name) ? ["ddjt"] : /신혼/.test(n.name) ? ["njt2"] : /청년/.test(n.name) ? ["yjt"] : [],
     "매입임대": /신혼.*(Ⅱ|전세형)/.test(n.name) ? ["nb2"] : /청년/.test(n.name) && !/기숙사/.test(n.name) ? ["ybuy"] : [] }[n.program] || [];
   const ps = x ? [{ who: x[1], money: x[2] }] : ELIG.filter(p => ids.includes(p.id));
@@ -1094,7 +1097,7 @@ async function renderPublic(app) {
   const [data, notes] = await Promise.all([load("public.json"), fetch("public-notes.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null).catch(() => null)]);
   const today = LATEST.today, st = publicState, S = data.sources || {};
   // 공고를 직접 읽고 정리한 것(public-notes.json): API에 없는 SH·HUG 공고를 더하고, LH 공고에는 자격 요약을 붙여요
-  const all = [...(notes?.notices || []).map(n => ({ homes: [], ...n, read: true })), ...(data.notices || []).map(n => notes?.elig?.[n.id] ? { ...n, elig: notes.elig[n.id] } : n)];
+  const all = [...(notes?.notices || []).map(n => ({ homes: [], ...n, read: true })), ...(data.notices || []).map(n => notes?.elig?.[n.id] ? { ...n, elig: notes.elig[n.id].items, eligFrom: notes.elig[n.id] } : n)];
   const seg = (id, items, cur) => `<div class="seg" id="${id}">${items.map(([v, l]) => `<button class="${v === cur ? "on" : ""}" data-v="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
   const orgs = [...new Set(all.map(n => n.org))].sort();
   if (st.org && !orgs.includes(st.org)) st.org = "";
@@ -1148,10 +1151,12 @@ async function renderPublic(app) {
           ${dep.length ? `<div class="n-facts"><div><span>보증금</span><b>${wonRaw(Math.min(...dep))}${Math.max(...dep) !== Math.min(...dep) ? "~" : ""}</b></div></div>` : ""}
         </summary><div class="n-body">
           <div class="timeline">${steps}</div>
-          ${n.elig ? `<div class="pub-elig"><b>신청 자격</b><ul>${n.elig.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : typeElig(n)}
+          ${n.elig ? `<div class="pub-elig"><b>신청 자격</b><ul>${n.elig.map(x => `<li>${esc(x)}</li>`).join("")}</ul>${n.eligFrom ? `<div class="note">정리에 쓴 자료: ${safeUrl(n.eligFrom.url) ? `<a href="${esc(n.eligFrom.url)}" target="_blank" rel="noopener">${esc(n.eligFrom.from)}</a>` : esc(n.eligFrom.from)}${n.eligFrom.original ? "" : ". 공고문 원문과는 아직 대조하지 못했으니 신청 전에 공고문 PDF로 확인하세요."}</div>` : ""}</div>` : typeElig(n)}
+          ${n.detail?.times?.length ? `<details class="pub-more"><summary>접수 일시 자세히</summary><ul>${n.detail.times.map(([w, t]) => `<li>${w ? `<b>${esc(w)}</b> ` : ""}${esc(t)}</li>`).join("")}</ul></details>` : ""}
+          ${n.detail?.info ? `<details class="pub-more"><summary>LH가 적은 안내사항</summary><div class="note" style="white-space:pre-line">${esc(n.detail.info)}</div></details>` : ""}
           ${homes.length ? `<div class="tbl-wrap"><table><tr><th>단지·주소</th><th class="num">공급</th>${n.group === "sale" ? `<th class="num">분양가</th>` : `<th class="num">보증금</th><th class="num">월세</th>`}</tr>${homes.slice(0, 50).map(h =>
             `<tr><td>${esc(h.name || "")} <span class="note">${esc(h.addr || "")}</span></td><td class="num">${h.count ? `${h.count.toLocaleString()}호` : "-"}</td>${n.group === "sale" ? `<td class="num">${wonRaw(h.price)}</td>` : `<td class="num">${wonRaw(h.deposit)}</td><td class="num">${h.monthly ? `${Math.round(h.monthly).toLocaleString()}원` : "-"}</td>`}</tr>`).join("")}</table></div>` : ""}
-          <div class="note">${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">공고문 보기</a> · ` : ""}출처: ${esc(n.from)}${n.read && !n.original ? " (공고문 원문은 아직 확인 전이에요)" : ""}</div>
+          <div class="note">${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">공고 보기</a> · ` : ""}${safeUrl(n.detail?.pdf) ? `<a href="${esc(n.detail.pdf)}" target="_blank" rel="noopener">공고문 PDF</a> · ` : ""}출처: ${esc(n.from)}${n.read && !n.original ? " (공고문 원문은 아직 확인 전이에요)" : ""}</div>
         </div></details>`;
     }).join("") : `<div class="empty">${all.length ? "조건에 맞는 공고가 없어요" : "아직 받은 공고가 없어요. 다음 자동 수집 뒤에 보여요."}</div>`;
     $("#pList").querySelectorAll("table").forEach(cardTable);
