@@ -1036,11 +1036,17 @@ const wonRaw = (v) => v ? won(Math.round(v / 1e4)) : "-";  // 원 → 만원
 const inSido = (n, sido) => !sido || (n.region || "").includes(sido) || /전국|수도권/.test(n.region || "") || (n.name || "").includes(sido);
 
 // 공고별 요약이 없을 때: 그 유형의 대표 기준을 보여줘요
+const ELIG_EXTRA = [  // 내 조건 비교에는 넣지 않은 유형: [공고 이름 규칙, 대상, 소득·자산]
+  [/전세임대\s*(Ⅰ|I)(?![ⅠI])/, "무주택 신혼·예비신혼부부, 6세 이하 자녀가 있는 가구, 신생아 가구", "소득 70%(맞벌이 90%) · 총자산 3억 4,500만 · 차 4,542만 이하"],
+  [/청년 전세임대 1순위/, "무주택 청년 중 생계·주거·의료급여 수급자, 차상위계층, 한부모가족 가구", "1순위는 위 자격으로 정해요"],
+  [/매입임대(주택)?\s*(Ⅰ|I)(?![ⅠI])/, "무주택 신혼·예비신혼부부, 신생아 가구, 어린 자녀가 있는 가구", "소득 70%(맞벌이 90%) · 총자산 3억 4,500만 · 차 4,542만 이하"],
+];
 function typeElig(n) {
+  const x = ELIG_EXTRA.find(([re]) => re.test(n.name));
   const ids = { "미리내집": ["mirinae"], "장기전세": n.org === "SH" ? ["long"] : [], "든든전세": [n.org === "HUG" ? "hug" : "lhdd"], "국민임대": ["kookmin"], "행복주택": ["happyY", "happyN", "happyO"],
     "전세임대": /든든/.test(n.name) ? ["ddjt"] : /신혼/.test(n.name) ? ["njt2"] : /청년/.test(n.name) ? ["yjt"] : [],
     "매입임대": /신혼.*(Ⅱ|전세형)/.test(n.name) ? ["nb2"] : /청년/.test(n.name) && !/기숙사/.test(n.name) ? ["ybuy"] : [] }[n.program] || [];
-  const ps = ELIG.filter(p => ids.includes(p.id));
+  const ps = x ? [{ who: x[1], money: x[2] }] : ELIG.filter(p => ids.includes(p.id));
   return `<div class="pub-elig"><b>신청 자격</b>${ps.length ? `<ul>${ps.map(p => `<li>${ps.length > 1 ? `<b>${esc(p.name)}</b> · ` : ""}${esc(p.who)}<br><span class="note">${esc(p.money)}</span></li>`).join("")}</ul><div class="note">이 유형의 대표 기준이에요. 이 공고만의 조건은 공고문에서 확인하세요.</div>` : `<div class="note">공고마다 조건이 달라요. 공고문에서 확인하세요.</div>`}</div>`;
 }
 const EligMe = {
